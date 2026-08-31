@@ -1,5 +1,10 @@
 # dirtree — Audit Remediation Plan
 
+## Active work
+
+- [x] Resolve the `ZIG_RECENT_API_CHANGES.md` merge conflict without losing either side's intended documentation linkage; retained the portable relative symlink target. No unmerged paths remain. Completed 2026-08-30 22:37 EDT.
+- [x] Rebuild `dirtree` with the canonical `./build` script after the rebase, then rerun the full suite against the refreshed `zig-out/bin/dirtree`. The 19 stale-binary CLI failures disappeared without source edits; all Zig unit tests, 201 CLI tests, and 11 build-tooling tests pass. Completed 2026-08-30 22:37 EDT.
+
 Source: 10-dimension subagent audit (2026-06-18). All items approved by Peter, in this order.
 Discipline: **TDD** (failing test → minimal fix → green → refactor), **commit per green unit**, every commit a known-good state. Build/test via `./build` and `./run-tests` (nix-sandboxed).
 
