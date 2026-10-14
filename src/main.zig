@@ -2205,6 +2205,12 @@ fn findMatchingEntry(
 	return null;
 }
 
+/// Give each state writer its own temporary pathname so concurrent dirtree
+/// processes cannot truncate or rename one another's buffered state.
+fn stateTempPathFor(allocator: std.mem.Allocator, state_path: []const u8, process_id: u32) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ state_path, process_id });
+}
+
 /// Persist the current state to a .dirtree-state file.
 fn persistState(
 	allocator: std.mem.Allocator,
@@ -2336,7 +2342,7 @@ fn persistState(
     }
 
 	// Write to temp file then rename (atomic)
-	const tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp", .{state_path});
+	const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
 	defer allocator.free(tmp_path);
 
 	{
@@ -2500,7 +2506,7 @@ fn runOrphanedNotes(
 		const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
 		defer allocator.free(state_path);
 		const io = runtime.io();
-		const tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp", .{state_path});
+		const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
 		defer allocator.free(tmp_path);
 		{
 			const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
@@ -2597,7 +2603,7 @@ fn persistAnnotation(
 	try sf.annotate_entries.append(allocator, .{ .path = path_owned, .description = desc_owned });
 
 	// Write atomically via temp file + rename
-	const tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp", .{state_path});
+	const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
 	defer allocator.free(tmp_path);
 
 	{
@@ -2613,6 +2619,17 @@ fn persistAnnotation(
 }
 
 // Tests
+test "state temp paths are process-specific" {
+	const allocator = std.testing.allocator;
+	const first = try stateTempPathFor(allocator, "/tmp/.dirtree-state", 101);
+	defer allocator.free(first);
+	const second = try stateTempPathFor(allocator, "/tmp/.dirtree-state", 202);
+	defer allocator.free(second);
+	try std.testing.expect(!std.mem.eql(u8, first, second));
+	try std.testing.expect(std.mem.endsWith(u8, first, ".tmp.101"));
+	try std.testing.expect(std.mem.endsWith(u8, second, ".tmp.202"));
+}
+
 test "help output contains usage" {
 	var buf: [8192]u8 = undefined;
 	var fbs = std.Io.Writer.fixed(&buf);
