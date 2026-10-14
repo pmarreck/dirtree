@@ -5,7 +5,8 @@ in `docs/plan_context/`.
 
 ## Active work
 
-- [ ] Reproduce and fix annotation-loss/state-rewrite regression; add failing regression coverage first (context: `docs/plan_context/state-annotation-loss.md`).
+- [x] Isolate state-writer temporary files by process ID so concurrent writers cannot collide (done 2026-10-14 14:45 EDT; commit `f167a62`).
+- [ ] Reproduce and fully fix annotation-loss/state-rewrite regression; add a direct regression test (context: `docs/plan_context/state-annotation-loss.md`).
 - [ ] Add macOS and Windows platform locale adapters with pure fallback-selection tests (context: `docs/plan_context/i18n-followups.md`).
 - [ ] Translate the annotate error family under the bilingual-error rule (context: `docs/plan_context/i18n-followups.md`).
 
