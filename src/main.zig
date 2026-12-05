@@ -13,6 +13,7 @@ const update_check = @import("update_check.zig");
 const threshold_writer = @import("threshold_writer.zig");
 const html_render = @import("html_render.zig");
 const html_font = @import("html_font.zig");
+const provenance = @import("view_provenance.zig");
 
 pub const SortMode = enum {
 	modified,
@@ -27,26 +28,6 @@ pub const SortDirection = enum {
 pub const DefaultState = enum {
 	opened,
 	closed,
-};
-
-/// Controls whether invocation settings are written to `.dirtree-state`.
-/// Automatic mode persists direct-terminal changes and semantic view edits.
-pub const PersistencePolicy = enum {
-    automatic,
-    temporary,
-    persistent,
-};
-
-pub const PersistenceSource = enum {
-    context,
-    environment,
-    cli,
-};
-
-pub const PersistenceDecision = struct {
-    presentation: bool,
-    semantic: bool,
-    migration: bool,
 };
 
 pub const ArgEntry = struct {
@@ -84,18 +65,13 @@ pub const CliConfig = struct {
 	hide_hyperlinks_run: bool = false,
 	// Affirmative inverse of --no-hyperlinks
 	hyperlinks: bool = false,
-    // Explicit CLI policy overrides DIRTREE_TEMP, which overrides actual TTY context.
-    persistence_policy: PersistencePolicy = .automatic,
-    persistence_source: PersistenceSource = .context,
 	show_hidden: bool = false,
-	rewrite_settings: bool = false,
+	// Bare view commands save one change and return without rendering.
+	save_view: bool = false,
 	show_config: bool = false,
     // Decoration/output behavior may be test-overridden via PIPED_STDOUT.
 	stdout_is_tty: bool = true,
-    // Persistence must use the real OS TTY result, never PIPED_STDOUT.
-    actual_stdout_is_tty: bool = true,
     actual_stderr_is_tty: bool = true,
-    mute_persistence_reason: bool = false,
 
 	// Depth
 	depth: ?u32 = null,
@@ -134,12 +110,6 @@ pub const CliConfig = struct {
 
 	// Target directory
 	dir: []const u8 = ".",
-
-	// State mutation flag (any --open/--close/--show/--hide/--default/--sort/--depth)
-	state_modified: bool = false,
-    presentation_modified: bool = false,
-    // Structural edits persist under automatic policy even when stdout is piped.
-    semantic_view_modified: bool = false,
 
 	pub fn deinit(self: *CliConfig, allocator: std.mem.Allocator) void {
 		freeOwnedEntries(allocator, &self.open_regexes);
@@ -190,6 +160,9 @@ pub const ParseResult = union(enum) {
 	version,
 	version_check,
 	test_mode,
+	removed_persistence,
+	removed_rewrite,
+	view_usage: struct { verb: ViewVerb, help: bool = false },
 	err: []const u8,
 };
 
@@ -233,6 +206,8 @@ fn shortFlagToken(c: u8) [:0]const u8 {
 		'd' => "-d",
 		'o' => "-o",
 		'c' => "-c",
+		's' => "-s",
+		'H' => "-H",
 		'p' => "-p",
 		else => unreachable,
 	};
@@ -247,6 +222,8 @@ fn shortFlagToCliArg(arg: []const u8) ?i18n.CliArg {
 	if (std.mem.eql(u8, arg, "-d")) return .depth;
 	if (std.mem.eql(u8, arg, "-o")) return .open;
 	if (std.mem.eql(u8, arg, "-c")) return .close;
+	if (std.mem.eql(u8, arg, "-s")) return .show;
+	if (std.mem.eql(u8, arg, "-H")) return .hide;
 	return null;
 }
 
@@ -262,7 +239,7 @@ fn isExpandableShort(tok: []const u8) bool {
 	while (idx < tok.len) : (idx += 1) {
 		switch (tok[idx]) {
 			'h', 'a', 't' => {},
-			'd', 'o', 'c', 'p' => return true, // arg-taking flag ends the scan
+			'd', 'o', 'c', 'p', 's', 'H' => return true, // arg-taking flag ends the scan
 			else => return false,
 		}
 	}
@@ -278,11 +255,11 @@ fn expandOneShort(allocator: std.mem.Allocator, tok: [:0]const u8, out: *std.Arr
 		const c = tok[idx];
 		switch (c) {
 			'h', 'a', 't' => try out.append(allocator, shortFlagToken(c)),
-			'd', 'o', 'c', 'p' => {
+			'd', 'o', 'c', 'p', 's', 'H' => {
 				try out.append(allocator, shortFlagToken(c));
 				const rest = tok[idx + 1 ..]; // [:0] slice of the original token
 				if (rest.len > 0) {
-					try out.append(allocator, rest); // attached argument, e.g. -d3 -> "3"
+					try out.append(allocator, if (c == 'd' and rest[0] == '=') rest[1..] else rest);
 				} else if (c == 'p') {
 					return true; // -p with no attached value consumes the next token verbatim
 				}
@@ -417,6 +394,114 @@ fn subcommandIndex(args: []const [:0]const u8) usize {
 	return 0;
 }
 
+const ViewVerb = enum {
+	open,
+	close,
+	show,
+	hide,
+	depth,
+	color,
+	default,
+	rewrite,
+
+	fn syntax(verb: ViewVerb) []const u8 {
+		return switch (verb) {
+			.open => "open PATH... (o)",
+			.close => "close PATH... (c)",
+			.show => "show PATH... (s)",
+			.hide => "hide PATH... (h)",
+			.depth => "depth N | depth=N",
+			.color => "color on|off",
+			.default => "default opened|closed",
+			.rewrite => "rewrite-settings",
+		};
+	}
+};
+
+const ViewCommand = struct {
+	verb: ViewVerb,
+	value: ?[]const u8 = null,
+};
+
+fn viewCommand(token: []const u8) ?ViewCommand {
+	const eq = std.mem.indexOfScalar(u8, token, '=') orelse token.len;
+	const name = token[0..eq];
+	const value = if (eq < token.len) token[eq + 1 ..] else null;
+	if (std.mem.eql(u8, name, "depth") or std.mem.eql(u8, name, "d"))
+		return .{ .verb = .depth, .value = value };
+	if (std.mem.eql(u8, name, "color"))
+		return .{ .verb = .color, .value = value };
+	if (std.mem.eql(u8, name, "default"))
+		return .{ .verb = .default, .value = value };
+	if (eq != token.len) return null;
+	const verb = std.StaticStringMap(ViewVerb).initComptime(.{
+		.{ "open", .open }, .{ "o", .open },
+		.{ "close", .close }, .{ "c", .close },
+		.{ "show", .show }, .{ "s", .show },
+		.{ "hide", .hide }, .{ "h", .hide },
+		.{ "rewrite-settings", .rewrite },
+	}).get(name) orelse return null;
+	return .{ .verb = verb };
+}
+
+fn splitDepthAssignment(token: []const u8) ?[]const u8 {
+	const eq = std.mem.indexOfScalar(u8, token, '=') orelse return null;
+	if (!i18n.isFlag(token[0..eq], .depth) and !std.mem.eql(u8, token[0..eq], "-d")) return null;
+	return token[eq + 1 ..];
+}
+
+/// Parse a single persistent view operation. Everything after an explicit --
+/// is an operand, including names that look like flags or commands.
+fn parseViewCommand(
+	allocator: std.mem.Allocator,
+	args: []const [:0]const u8,
+	command: ViewCommand,
+	config: *CliConfig,
+) ?ParseResult {
+	const usage: ParseResult = .{ .view_usage = .{ .verb = command.verb } };
+	for (args) |arg| {
+		if (std.mem.eql(u8, arg, "--")) break;
+		if (std.mem.eql(u8, arg, "-t") or i18n.isFlag(arg, .temporary) or i18n.isFlag(arg, .persistent))
+			return .removed_persistence;
+	}
+	if (command.verb == .rewrite) return if (args.len == 0) null else usage;
+	if (command.verb == .default) {
+		if (command.value != null or args.len != 1) return usage;
+		return switch (collectDefaultArgs(args, config)) {
+			.ok => |count| if (count == 1) null else usage,
+			.err => |msg| .{ .err = msg },
+		};
+	}
+	if (command.verb == .depth or command.verb == .color) {
+		const value = command.value orelse if (args.len == 1) args[0] else return usage;
+		if (command.value != null and args.len != 0) return usage;
+		if (command.verb == .depth) {
+			config.depth = std.fmt.parseInt(u32, value, 10) catch return usage;
+		} else {
+			config.color_override = state_mod.parseBool(value) orelse return usage;
+		}
+		return null;
+	}
+	const operands = if (args.len > 0 and std.mem.eql(u8, args[0], "--")) args[1..] else args;
+	const lists = switch (command.verb) {
+		.open => .{ &config.open_literals, &config.open_regexes },
+		.close => .{ &config.close_literals, &config.close_regexes },
+		.show => .{ &config.show_literals, &config.show_regexes },
+		.hide => .{ &config.hide_literals, &config.hide_regexes },
+		else => unreachable,
+	};
+	const validation: ?PathValidation = if (command.verb == .show or command.verb == .hide) .reject_absolute else null;
+	const result = collectVariadicArgs(allocator, operands, lists[0], lists[1], false, validation, @tagName(command.verb), operands.len != args.len);
+	return switch (result) {
+		.ok => |n| if (n == 0 or n != operands.len) usage else null,
+		.err => |msg| .{ .err = msg },
+	};
+}
+
+fn writeViewCommands(writer: anytype) !void {
+	inline for (std.meta.tags(ViewVerb)) |verb| try writer.print("  dirtree {s}\n", .{verb.syntax()});
+}
+
 pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) ParseResult {
 	var config = CliConfig{};
 	var config_owned = true;
@@ -429,11 +514,9 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 
 	const s = i18n.tr();
 
-    // Keep the actual stdout TTY separate from display-test overrides:
-    // persistence is a state-safety decision and must use the real descriptor.
-    config.actual_stdout_is_tty = detectActualStdoutTty();
+    // Style diagnostics for their own descriptor.
     config.actual_stderr_is_tty = detectActualStderrTty();
-    config.stdout_is_tty = detectDisplayTty(config.actual_stdout_is_tty);
+    config.stdout_is_tty = detectDisplayTty(detectActualStdoutTty());
 
 	// Check environment variables
 	applyEnvVars(&config);
@@ -465,6 +548,10 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 	// (any position) shows the global help; a help flag together with a verb
 	// subcommand shows that subcommand's detailed help section (Variant A).
 	if (helpRequested(args)) {
+		const candidate = subcommandIndex(args);
+		if (candidate < args.len) {
+			if (viewCommand(args[candidate])) |command| return .{ .view_usage = .{ .verb = command.verb, .help = true } };
+		}
 		if (subcommandVerb(args)) |verb| {
 			return .{ .help_subcommand = verb };
 		}
@@ -519,11 +606,26 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 		}
 	}
 
+	if (sub_idx < args.len) {
+		if (viewCommand(args[sub_idx])) |command| {
+			if (parseViewCommand(allocator, args[sub_idx + 1 ..], command, &config)) |err| return err;
+			config.save_view = true;
+			config_owned = false;
+			return .{ .config = config };
+		}
+	}
+
 	var i: usize = 0;
 	var dir_pending = true;
 
 	while (i < args.len) {
 		const arg = args[i];
+
+		if (splitDepthAssignment(arg)) |value| {
+			config.depth = std.fmt.parseInt(u32, value, 10) catch return .{ .err = s.err_depth_requires_number };
+			i += 1;
+			continue;
+		}
 
 		// Short flags (fixed, not localized)
 		if (std.mem.eql(u8, arg, "-h")) {
@@ -532,12 +634,7 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 		if (std.mem.eql(u8, arg, "-a")) {
 			return .about;
 		}
-		if (std.mem.eql(u8, arg, "-t")) {
-            config.persistence_policy = .temporary;
-            config.persistence_source = .cli;
-			i += 1;
-			continue;
-		}
+		if (std.mem.eql(u8, arg, "-t")) return .removed_persistence;
 
 		// End-of-options marker: everything after `--` is an operand, never a
 		// flag or subcommand (POSIX convention). dirtree's operand is the path,
@@ -623,8 +720,6 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 							return .{ .err = s.err_depth_requires_number };
 						};
 						config.depth = depth;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
@@ -645,15 +740,11 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.no_color => {
                         config.color_override = false;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
 					.color => {
                         config.color_override = true;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
@@ -696,8 +787,7 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.no_hyperlinks => {
 						config.no_hyperlinks = true;
-						config.state_modified = true;
-                        config.presentation_modified = true;
+						config.hyperlinks = false;
 						i += 1;
 						continue;
 					},
@@ -716,31 +806,14 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.hyperlinks => {
 						config.hyperlinks = true;
-						config.state_modified = true;
-                        config.presentation_modified = true;
+						config.no_hyperlinks = false;
 						i += 1;
 						continue;
 					},
-					.temporary => {
-                        config.persistence_policy = .temporary;
-                        config.persistence_source = .cli;
-                        i += 1;
-                        continue;
-                    },
-                    .persistent => {
-                        config.persistence_policy = .persistent;
-                        config.persistence_source = .cli;
-						i += 1;
-						continue;
-					},
+					.temporary, .persistent => return .removed_persistence,
+					.rewrite_settings => return .removed_rewrite,
 					.show_hidden => {
 						config.show_hidden = true;
-						i += 1;
-						continue;
-					},
-					.rewrite_settings => {
-						config.rewrite_settings = true;
-                        config.semantic_view_modified = true;
 						i += 1;
 						continue;
 					},
@@ -759,8 +832,6 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 							return .{ .err = s.err_max_lines_requires_number };
 						};
 						config.max_lines = ml;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
@@ -818,15 +889,11 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.asc => {
 						config.sort_direction = .asc;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
 					.desc => {
 						config.sort_direction = .desc;
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
@@ -843,8 +910,6 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 						} else {
 							return .{ .err = s.err_sort_requires_mode };
 						}
-						config.state_modified = true;
-                        config.presentation_modified = true;
 						i += 1;
 						continue;
 					},
@@ -857,8 +922,6 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 									return .{ .err = s.err_default_requires_value };
 								}
 								i += count;
-								config.state_modified = true;
-                                config.semantic_view_modified = true;
 								continue;
 							},
 							.err => |msg| {
@@ -868,15 +931,13 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.open => {
 						i += 1;
-						const result = collectVariadicArgs(allocator, args[i..], &config.open_literals, &config.open_regexes, dir_pending, null, "open");
+						const result = collectVariadicArgs(allocator, args[i..], &config.open_literals, &config.open_regexes, dir_pending, null, "open", false);
 						switch (result) {
 							.ok => |count| {
 								if (count == 0) {
 									return .{ .err = s.err_open_requires_dir };
 								}
 								i += count;
-								config.state_modified = true;
-                                config.semantic_view_modified = true;
 								continue;
 							},
 							.err => |msg| {
@@ -886,15 +947,13 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.close => {
 						i += 1;
-						const result = collectVariadicArgs(allocator, args[i..], &config.close_literals, &config.close_regexes, dir_pending, null, "close");
+						const result = collectVariadicArgs(allocator, args[i..], &config.close_literals, &config.close_regexes, dir_pending, null, "close", false);
 						switch (result) {
 							.ok => |count| {
 								if (count == 0) {
 									return .{ .err = s.err_close_requires_dir };
 								}
 								i += count;
-								config.state_modified = true;
-                                config.semantic_view_modified = true;
 								continue;
 							},
 							.err => |msg| {
@@ -904,15 +963,13 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.show => {
 						i += 1;
-						const result = collectVariadicArgs(allocator, args[i..], &config.show_literals, &config.show_regexes, dir_pending, .reject_absolute, "--show");
+						const result = collectVariadicArgs(allocator, args[i..], &config.show_literals, &config.show_regexes, dir_pending, .reject_absolute, "--show", false);
 						switch (result) {
 							.ok => |count| {
 								if (count == 0) {
 									return .{ .err = s.err_show_requires_path };
 								}
 								i += count;
-								config.state_modified = true;
-                                config.semantic_view_modified = true;
 								continue;
 							},
 							.err => |msg| {
@@ -922,15 +979,13 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 					},
 					.hide => {
 						i += 1;
-						const result = collectVariadicArgs(allocator, args[i..], &config.hide_literals, &config.hide_regexes, dir_pending, .reject_absolute, "--hide");
+						const result = collectVariadicArgs(allocator, args[i..], &config.hide_literals, &config.hide_regexes, dir_pending, .reject_absolute, "--hide", false);
 						switch (result) {
 							.ok => |count| {
 								if (count == 0) {
 									return .{ .err = s.err_hide_requires_path };
 								}
 								i += count;
-								config.state_modified = true;
-                                config.semantic_view_modified = true;
 								continue;
 							},
 							.err => |msg| {
@@ -948,10 +1003,11 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 		}
 
 		// Directory argument
+		if (!dir_pending) return .{ .err = s.err_unknown_option };
 		config.dir = arg;
 		dir_pending = false;
 		i += 1;
-		break;
+		continue;
 	}
 
 	config_owned = false;
@@ -981,13 +1037,14 @@ fn collectVariadicArgs(
 	dir_pending: bool,
 	path_validation: ?PathValidation,
 	flag_name: []const u8,
+	after_separator: bool,
 ) VariadicResult {
 	const s = i18n.tr();
 	var count: usize = 0;
 
 	for (args) |token| {
 		// Stop at next flag
-		if (token.len > 0 and token[0] == '-') break;
+		if (!after_separator and token.len > 0 and token[0] == '-') break;
 
 		// If dir_pending and this is the last remaining arg after we've collected some,
 		// it might be the directory argument - stop collecting
@@ -1121,138 +1178,6 @@ fn applyEnvVars(config: *CliConfig) void {
 	if (i18n.getEnvLocalized(.dirtree_hide_notes)) |val| {
 		if (isTruthyEnv(val)) config.cli_notes = false;
 	}
-	if (i18n.getEnvLocalized(.dirtree_temp)) |val| {
-        if (isTruthyEnv(val)) {
-            config.persistence_policy = .temporary;
-            config.persistence_source = .environment;
-        }
-    }
-    if (i18n.getEnvLocalized(.dirtree_mute_persistence_reason)) |val| {
-        if (isTruthyEnv(val)) config.mute_persistence_reason = true;
-    }
-}
-
-/// Resolve state-write policy per category so a semantic edit cannot drag a
-/// one-shot presentation override into shared state.
-fn resolvePersistence(
-    policy: PersistencePolicy,
-    actual_stdout_is_tty: bool,
-) PersistenceDecision {
-    return switch (policy) {
-        .temporary => .{ .presentation = false, .semantic = false, .migration = false },
-        .persistent => .{ .presentation = true, .semantic = true, .migration = true },
-        .automatic => .{
-            .presentation = actual_stdout_is_tty,
-            .semantic = true,
-            .migration = actual_stdout_is_tty,
-        },
-    };
-}
-
-const PersistenceSettingCategory = enum {
-    all,
-    presentation,
-    semantic,
-};
-
-fn appendPersistenceSetting(buf: []u8, len: *usize, flag: []const u8) void {
-    const separator = if (len.* == 0) "" else ", ";
-    std.debug.assert(len.* + separator.len + flag.len <= buf.len);
-    @memcpy(buf[len.*..][0..separator.len], separator);
-    len.* += separator.len;
-    @memcpy(buf[len.*..][0..flag.len], flag);
-    len.* += flag.len;
-}
-
-/// Summarize only the CLI settings whose persistence decision is being
-/// explained, keeping mixed semantic/presentation invocations unambiguous.
-fn formatPersistenceSettings(
-    buf: []u8,
-    cfg: *const CliConfig,
-    category: PersistenceSettingCategory,
-) []const u8 {
-    var len: usize = 0;
-    const include_presentation = category != .semantic;
-    const include_semantic = category != .presentation;
-
-    if (include_presentation) {
-        if (cfg.depth != null) appendPersistenceSetting(buf, &len, "--depth");
-        if (cfg.color_override) |enabled| {
-            appendPersistenceSetting(buf, &len, if (enabled) "--color" else "--no-color");
-        }
-        if (cfg.no_hyperlinks) appendPersistenceSetting(buf, &len, "--no-hyperlinks");
-        if (cfg.hyperlinks) appendPersistenceSetting(buf, &len, "--hyperlinks");
-        if (cfg.max_lines != null) appendPersistenceSetting(buf, &len, "--max-lines");
-        if (cfg.sort_mode != null) appendPersistenceSetting(buf, &len, "--sort");
-        if (cfg.sort_direction) |direction| {
-            appendPersistenceSetting(buf, &len, if (direction == .asc) "--asc" else "--desc");
-        }
-    }
-
-    if (include_semantic) {
-        if (cfg.default_state != null) appendPersistenceSetting(buf, &len, "--default");
-        if (cfg.open_literals.items.len != 0 or cfg.open_regexes.items.len != 0)
-            appendPersistenceSetting(buf, &len, "--open");
-        if (cfg.close_literals.items.len != 0 or cfg.close_regexes.items.len != 0)
-            appendPersistenceSetting(buf, &len, "--close");
-        if (cfg.show_literals.items.len != 0 or cfg.show_regexes.items.len != 0)
-            appendPersistenceSetting(buf, &len, "--show");
-        if (cfg.hide_literals.items.len != 0 or cfg.hide_regexes.items.len != 0)
-            appendPersistenceSetting(buf, &len, "--hide");
-        if (cfg.rewrite_settings) appendPersistenceSetting(buf, &len, "--rewrite-settings");
-    }
-
-    return buf[0..len];
-}
-
-fn writePersistenceReasonLine(
-    writer: anytype,
-    cfg: *const CliConfig,
-    s: *const i18n.Strings,
-    settings: []const u8,
-    reason: enum { tty, non_tty, semantic, environment },
-) !void {
-    if (settings.len == 0) return;
-    if (cfg.actual_stderr_is_tty) try writer.writeAll(ansi_mod.dim_italic);
-    const template = switch (reason) {
-        .tty => s.persistence_note_tty,
-        .non_tty => s.persistence_note_non_tty,
-        .semantic => s.persistence_note_semantic,
-        .environment => s.persistence_note_env,
-    };
-    var note_buf: [1024]u8 = undefined;
-    try writer.writeAll(i18n.fmtRuntime(&note_buf, template, &.{settings}));
-    try writer.writeAll(" ");
-    try writer.writeAll(s.persistence_note_mute);
-    if (cfg.actual_stderr_is_tty) try writer.writeAll(ansi_mod.reset);
-    try writer.writeAll("\n");
-}
-
-/// Explain implicit persistence only when settings were supplied. Explicit CLI
-/// policy is self-explanatory, and a plain tree listing remains silent.
-fn writePersistenceReasons(writer: anytype, cfg: *const CliConfig) !void {
-    if (!cfg.state_modified or cfg.mute_persistence_reason or cfg.persistence_source == .cli) return;
-
-    const s = i18n.tr();
-    var settings_buf: [256]u8 = undefined;
-    if (cfg.persistence_source == .environment) {
-        const settings = formatPersistenceSettings(&settings_buf, cfg, .all);
-        return writePersistenceReasonLine(writer, cfg, s, settings, .environment);
-    }
-
-    if (cfg.actual_stdout_is_tty) {
-        const settings = formatPersistenceSettings(&settings_buf, cfg, .all);
-        return writePersistenceReasonLine(writer, cfg, s, settings, .tty);
-    }
-
-    if (cfg.semantic_view_modified) {
-        const settings = formatPersistenceSettings(&settings_buf, cfg, .semantic);
-        try writePersistenceReasonLine(writer, cfg, s, settings, .semantic);
-    }
-    if (cfg.presentation_modified) {
-        const settings = formatPersistenceSettings(&settings_buf, cfg, .presentation);
-        try writePersistenceReasonLine(writer, cfg, s, settings, .non_tty);
-	}
 }
 
 fn isTruthyEnv(val: []const u8) bool {
@@ -1363,8 +1288,6 @@ fn writeOptions(writer: anytype, s: *const i18n.Strings) !void {
 		.{ .flag = "-h, --help", .text = s.help_opt_help, .args = &[_]i18n.CliArg{.help} },
 		.{ .flag = "-a, --about", .text = s.help_opt_about, .args = &[_]i18n.CliArg{.about} },
 		.{ .flag = "-d, --depth N", .text = s.help_opt_depth, .args = &[_]i18n.CliArg{.depth} },
-		.{ .flag = "-t, --temp", .text = s.help_opt_temp, .args = &[_]i18n.CliArg{.temporary} },
-        .{ .flag = "--persist, --save", .text = s.help_opt_persist, .args = &[_]i18n.CliArg{.persistent} },
 		.{ .flag = "-p, --path PATH", .text = s.help_opt_path, .args = &[_]i18n.CliArg{.path} },
 		.{ .flag = "--simple", .text = s.help_opt_simple, .args = &[_]i18n.CliArg{.simple} },
 		.{ .flag = "--decorated", .text = s.help_opt_decorated, .args = &[_]i18n.CliArg{.decorated} },
@@ -1378,13 +1301,12 @@ fn writeOptions(writer: anytype, s: *const i18n.Strings) !void {
 		.{ .flag = "--default X", .text = s.help_opt_default, .args = &[_]i18n.CliArg{.default} },
 		.{ .flag = "-o, --open DIR...", .text = s.help_opt_open, .args = &[_]i18n.CliArg{.open} },
 		.{ .flag = "-c, --close DIR...", .text = s.help_opt_close, .args = &[_]i18n.CliArg{.close} },
-		.{ .flag = "--show PATH...", .text = s.help_opt_show, .args = &[_]i18n.CliArg{.show} },
-		.{ .flag = "--hide PATH...", .text = s.help_opt_hide, .args = &[_]i18n.CliArg{.hide} },
+		.{ .flag = "-s, --show PATH...", .text = s.help_opt_show, .args = &[_]i18n.CliArg{.show} },
+		.{ .flag = "-H, --hide PATH...", .text = s.help_opt_hide, .args = &[_]i18n.CliArg{.hide} },
 		.{ .flag = "--sort MODE", .text = s.help_opt_sort, .args = &[_]i18n.CliArg{.sort} },
 		.{ .flag = "--asc", .text = s.help_opt_asc, .args = &[_]i18n.CliArg{.asc} },
 		.{ .flag = "--desc", .text = s.help_opt_desc, .args = &[_]i18n.CliArg{.desc} },
 		.{ .flag = "--show-hidden", .text = s.help_opt_show_hidden, .args = &[_]i18n.CliArg{.show_hidden} },
-		.{ .flag = "--rewrite-settings", .text = s.help_opt_rewrite_settings, .args = &[_]i18n.CliArg{.rewrite_settings} },
 		.{ .flag = "--config", .text = s.help_opt_config, .args = &[_]i18n.CliArg{.config} },
 		.{ .flag = "--test", .text = s.help_opt_test, .args = &[_]i18n.CliArg{.@"test"} },
 		.{ .flag = "--lang CODE", .text = s.help_opt_lang, .args = &[_]i18n.CliArg{.lang} },
@@ -1474,8 +1396,8 @@ pub fn printHelp(writer: anytype) !void {
 	try writer.writeAll(" ");
 	try writer.writeAll(s.help_behavior_text);
     try writer.writeAll("\n");
-    try writer.writeAll(s.persistence_note_mute);
-	try writer.writeAll("\n\n");
+    try writeViewCommands(writer);
+	try writer.writeAll("\n");
 	try writer.writeAll(s.help_examples_header);
 	try writer.writeAll("\n");
 	try writer.writeAll(s.help_example_1);
@@ -1485,7 +1407,7 @@ pub fn printHelp(writer: anytype) !void {
 	try writer.writeAll(s.help_example_3);
 	try writer.writeAll("\n");
 	// Item 2: additional examples (commands fixed; comments localized).
-	try writeExample(writer, "dirtree --close vendor", s.help_example_close_comment);
+	try writeExample(writer, "dirtree close vendor", s.help_example_close_comment);
 	try writeExample(writer, "dirtree --hide '/\\.log$/'", s.help_example_hide_comment);
 	try writeExample(writer, "dirtree --only src", s.help_example_only_comment);
 	{
@@ -1647,6 +1569,32 @@ pub fn main(init: std.process.Init) !u8 {
 			try stderr.writeAll("\n");
 			try stderr.flush();
 			return 0;
+		},
+		.removed_persistence, .removed_rewrite => {
+			const locale = i18n.getLocale();
+			const msg = i18n.tr().help_behavior_text;
+			if (locale == .en) {
+				try stderr.writeAll(msg);
+			} else {
+				var shadow: [2048]u8 = undefined;
+				const bilingual = try std.fmt.bufPrint(&shadow, "{s} (en: {s})", .{ msg, i18n.english.help_behavior_text });
+				var wrapped: [2048]u8 = undefined;
+				try stderr.writeAll(i18n.bidiWrapShadow(&wrapped, bilingual, i18n.isRtl(locale)));
+			}
+			try stderr.writeAll("\n");
+			if (result == .removed_rewrite) {
+				try stderr.print("  dirtree {s}\n", .{ViewVerb.rewrite.syntax()});
+			} else {
+				try writeViewCommands(stderr);
+			}
+			try stderr.flush();
+			return 2;
+		},
+		.view_usage => |usage| {
+			const writer = if (usage.help) stdout else stderr;
+			try writer.print("dirtree {s}\n", .{usage.verb.syntax()});
+			try writer.flush();
+			return if (usage.help) 0 else 2;
 		},
 		.err => |msg| {
 			// Bidi-isolate the English "(en: …)" shadow so RTL error text renders
@@ -1814,24 +1762,20 @@ pub fn main(init: std.process.Init) !u8 {
 
 			// Resolve CLI > state-file > default precedence into the render config
 			// (pure, unit-tested in tree_render.resolveRenderConfig).
-			const render_config = tree_render.resolveRenderConfig(&cfg, &effective);
+			var applied = provenance.AppliedRules{ .allocator = allocator };
+			defer applied.deinit();
+			var render_config = tree_render.resolveRenderConfig(&cfg, &effective);
+			render_config.inherited_rules = &applied;
 			const use_simple = render_config.simple_mode;
 
-			// Persist state if modified
-            const persistence = resolvePersistence(cfg.persistence_policy, cfg.actual_stdout_is_tty);
-            const write_state =
-                (persistence.presentation and cfg.presentation_modified) or
-                (persistence.semantic and cfg.semantic_view_modified) or
-                (persistence.migration and effective.needs_migration);
-            var state_write_failed = false;
-            if (write_state) {
-                persistState(allocator, abs_dir, &cfg, &effective, persistence) catch |err| {
-                    state_write_failed = true;
-					try stderr.print("Warning: could not persist state: {}\n", .{err});
+			if (cfg.save_view) {
+				persistState(allocator, abs_dir, &cfg) catch |err| {
+					try stderr.print("Error: could not save state: {}\n", .{err});
 					try stderr.flush();
+					return 1;
 				};
+				return 0;
 			}
-            if (!state_write_failed) try writePersistenceReasons(stderr, &cfg);
 
 			// HTML output: build the pure node tree (reusing the shared visibility
 			// engine) and emit a single self-contained .html document to stdout.
@@ -1916,6 +1860,8 @@ pub fn main(init: std.process.Init) !u8 {
 						}
 					},
 				}
+				try writeInheritedView(stderr, &cfg, &effective, &applied);
+				try stderr.flush();
 				return 0;
 			}
 
@@ -2002,10 +1948,46 @@ pub fn main(init: std.process.Init) !u8 {
 			}
 
 			try stdout.flush();
+			try writeInheritedView(stderr, &cfg, &effective, &applied);
 			try stderr.flush();
 			return 0;
 		},
 	}
+}
+
+fn writeInheritedView(writer: anytype, cfg: *const CliConfig, effective: *const path_eval.EffectiveState, rules: *const provenance.AppliedRules) !void {
+	var output = std.Io.Writer.Allocating.init(effective.allocator);
+	defer output.deinit();
+	const out = &output.writer;
+	const sources = effective.scalar_sources;
+	const inherited_depth = cfg.depth == null and sources.depth != null;
+	if (inherited_depth) try provenance.writeSetting(out, sources.depth.?, "depth", effective.depth.?);
+	if (cfg.sort_mode == null) {
+		if (sources.sort_mode) |source| try provenance.writeSetting(out, source, "sort", effective.sort_mode.?.toString());
+	}
+	if (cfg.sort_direction == null) {
+		if (sources.sort_direction) |source| try provenance.writeSetting(out, source, "sort_direction", effective.sort_direction.?.toString());
+	}
+	if (!cfg.simple_mode and !cfg.html_output and cfg.color_override == null and (cfg.stdout_is_tty or cfg.force_decorated)) {
+		if (sources.color_preference) |source| try provenance.writeSetting(out, source, "color", effective.color_preference.?);
+	}
+	if (!cfg.no_hyperlinks and !cfg.hyperlinks and !cfg.hide_hyperlinks_run and
+		(cfg.html_output or (!cfg.simple_mode and (cfg.stdout_is_tty or cfg.force_decorated))))
+	{
+		if (sources.hyperlink_preference) |source| try provenance.writeSetting(out, source, "hyperlink", effective.hyperlink_preference.?);
+	}
+	if (!cfg.html_output and !cfg.stdout_is_tty and !cfg.override_warning and cfg.max_lines == null) {
+		if (sources.max_lines) |source| try provenance.writeSetting(out, source, "max_lines", effective.max_lines.?);
+	}
+	if (!cfg.html_output and !cfg.notes_inline and (cfg.cli_notes orelse true)) {
+		if (sources.note_column) |source| try provenance.writeSetting(out, source, "note_column", effective.note_column.?);
+	}
+	for (rules.items.items) |rule| try provenance.writeSetting(out, rule.source, rule.key, rule.value);
+	if (output.written().len == 0) return;
+	try provenance.writeAdvice(out, inherited_depth);
+	if (cfg.actual_stderr_is_tty) try writer.writeAll(ansi_mod.dim_italic);
+	try writer.writeAll(output.written());
+	if (cfg.actual_stderr_is_tty) try writer.writeAll(ansi_mod.reset);
 }
 
 /// Resolve a directory path to an absolute path.
@@ -2042,6 +2024,7 @@ fn resolveAbsDir(allocator: std.mem.Allocator, dir: []const u8) ![]const u8 {
 fn applyCliOverrides(allocator: std.mem.Allocator, cfg: *const CliConfig, effective: *path_eval.EffectiveState) !void {
 	// Apply CLI defaults
 	if (cfg.default_state) |ds| {
+		effective.scalar_sources.default_state = null;
 		effective.default_state = switch (ds) {
 			.opened => .opened,
 			.closed => .closed,
@@ -2050,37 +2033,49 @@ fn applyCliOverrides(allocator: std.mem.Allocator, cfg: *const CliConfig, effect
 	// Apply CLI open/close/show/hide literals
 	for (cfg.open_literals.items) |lit| {
 		const key = try effective.dupeStr(lit);
-		try effective.open_literals.put(allocator, key, {});
+		try effective.open_literals.put(allocator, key, null);
 		_ = effective.close_literals.fetchRemove(lit);
 	}
 	for (cfg.close_literals.items) |lit| {
 		const key = try effective.dupeStr(lit);
-		try effective.close_literals.put(allocator, key, {});
+		try effective.close_literals.put(allocator, key, null);
 		_ = effective.open_literals.fetchRemove(lit);
 	}
 	for (cfg.show_literals.items) |lit| {
 		const key = try effective.dupeStr(lit);
-		try effective.show_literals.put(allocator, key, {});
+		try effective.show_literals.put(allocator, key, null);
 		_ = effective.hide_literals.fetchRemove(lit);
 	}
 	for (cfg.hide_literals.items) |lit| {
 		const key = try effective.dupeStr(lit);
-		try effective.hide_literals.put(allocator, key, {});
+		try effective.hide_literals.put(allocator, key, null);
 		_ = effective.show_literals.fetchRemove(lit);
 	}
 
 	// Apply CLI open/close/show/hide regexes
 	for (cfg.open_regexes.items) |re| {
-		try addCliRegex(allocator, &effective.open_regexes, &effective.strings, re.value, re.negated, re.kind == .regex, &effective.invalid_regex);
+		removeEffectivePattern(&effective.close_regexes, &effective.close_combined, re);
+		try addCliRegex(allocator, &effective.open_regexes, &effective.strings, re, &effective.invalid_regex);
+		if (effective.open_combined) |*combined| combined.deinit();
+		effective.open_combined = null;
 	}
 	for (cfg.close_regexes.items) |re| {
-		try addCliRegex(allocator, &effective.close_regexes, &effective.strings, re.value, re.negated, re.kind == .regex, &effective.invalid_regex);
+		removeEffectivePattern(&effective.open_regexes, &effective.open_combined, re);
+		try addCliRegex(allocator, &effective.close_regexes, &effective.strings, re, &effective.invalid_regex);
+		if (effective.close_combined) |*combined| combined.deinit();
+		effective.close_combined = null;
 	}
 	for (cfg.show_regexes.items) |re| {
-		try addCliRegex(allocator, &effective.show_regexes, &effective.strings, re.value, re.negated, re.kind == .regex, &effective.invalid_regex);
+		removeEffectivePattern(&effective.hide_regexes, &effective.hide_combined, re);
+		try addCliRegex(allocator, &effective.show_regexes, &effective.strings, re, &effective.invalid_regex);
+		if (effective.show_combined) |*combined| combined.deinit();
+		effective.show_combined = null;
 	}
 	for (cfg.hide_regexes.items) |re| {
-		try addCliRegex(allocator, &effective.hide_regexes, &effective.strings, re.value, re.negated, re.kind == .regex, &effective.invalid_regex);
+		removeEffectivePattern(&effective.show_regexes, &effective.show_combined, re);
+		try addCliRegex(allocator, &effective.hide_regexes, &effective.strings, re, &effective.invalid_regex);
+		if (effective.hide_combined) |*combined| combined.deinit();
+		effective.hide_combined = null;
 	}
 
 	// Apply CLI color/hyperlink preferences
@@ -2100,6 +2095,22 @@ fn applyCliOverrides(allocator: std.mem.Allocator, cfg: *const CliConfig, effect
 	}
 }
 
+/// An explicit opposite pattern replaces the same saved pattern for this run.
+fn removeEffectivePattern(list: *std.ArrayListUnmanaged(path_eval.CompiledRegex), combined: *?regex_lib.Regex, rule: ArgEntry) void {
+	var i: usize = 0;
+	while (i < list.items.len) {
+		const item = list.items[i];
+		if (item.kind != rule.kind or item.negated != rule.negated or !std.mem.eql(u8, item.original_pattern, rule.value)) {
+			i += 1;
+			continue;
+		}
+		var removed = list.swapRemove(i);
+		removed.deinit();
+		if (combined.*) |*re| re.deinit();
+		combined.* = null;
+	}
+}
+
 /// Heuristic: does this --hide/--show regex use a negation that tends to invert
 /// intent? Either the !/.../ negate-prefix, or a leading (?!...) / ^(?!...)
 /// negative lookahead. Both at once double-negates (net effect flips back).
@@ -2113,27 +2124,21 @@ fn addCliRegex(
 	allocator: std.mem.Allocator,
 	list: *std.ArrayListUnmanaged(path_eval.CompiledRegex),
 	strings: *std.ArrayListUnmanaged([]const u8),
-	pattern: []const u8,
-	negated: bool,
-	// Only genuine regex patterns (kind == .regex) are validated. Globs are
-	// stored bare and converted to regex at eval time, so a bare glob like
-	// `*.log` legitimately fails raw compilation here and must be skipped
-	// silently rather than reported as a user error.
-	is_regex: bool,
+	rule: ArgEntry,
 	invalid_out: *?[]const u8,
 ) !void {
-	const owned_pattern = try allocator.dupe(u8, pattern);
-	try strings.append(allocator, owned_pattern);
-	const compiled = regex_lib.Regex.compile(allocator, owned_pattern) catch {
-		// Record the first invalid *regex* pattern so the caller can fail loudly.
-		// owned_pattern is owned by `strings` and freed on deinit.
-		if (is_regex and invalid_out.* == null) invalid_out.* = owned_pattern;
+	const pattern = if (rule.kind == .glob) try regex.globToRegex(allocator, rule.value) else try allocator.dupe(u8, rule.value);
+	try strings.append(allocator, pattern);
+	const compiled = regex_lib.Regex.compile(allocator, pattern) catch {
+		if (invalid_out.* == null) invalid_out.* = rule.value;
 		return;
 	};
 	try list.append(allocator, .{
-		.pattern = owned_pattern,
-		.negated = negated,
+		.pattern = pattern,
+		.negated = rule.negated,
 		.compiled = compiled,
+		.original_pattern = rule.value,
+		.kind = rule.kind,
 	});
 }
 
@@ -2216,8 +2221,6 @@ fn persistState(
 	allocator: std.mem.Allocator,
 	abs_dir: []const u8,
 	cfg: *const CliConfig,
-	effective: *const path_eval.EffectiveState,
-    persistence: PersistenceDecision,
 ) !void {
 	// Read the existing local state file (if any)
 	const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
@@ -2238,45 +2241,18 @@ fn persistState(
 	};
 	defer sf.deinit();
 
-	// Apply CLI mutations to the state file
-    if (persistence.presentation) {
+	// Apply the selected saved command to the state file.
 	if (cfg.depth) |d| {
 		sf.depth = d;
 	}
-	if (cfg.sort_mode) |sm| {
-		sf.sort_mode = switch (sm) {
-			.modified => .modified,
-			.alpha => .alpha,
+	if (cfg.color_override) |use_color| sf.color_preference = use_color;
+	if (cfg.default_state) |ds| {
+		sf.default_state = switch (ds) {
+			.opened => .opened,
+			.closed => .closed,
 		};
+		sf.default_state_set = true;
 	}
-	if (cfg.sort_direction) |sd| {
-		sf.sort_direction = switch (sd) {
-			.asc => .asc,
-			.desc => .desc,
-		};
-	}
-        if (cfg.color_override) |use_color| {
-            sf.color_preference = use_color;
-	}
-	if (cfg.no_hyperlinks) {
-		sf.hyperlink_preference = false;
-	}
-	if (cfg.hyperlinks) {
-		sf.hyperlink_preference = true;
-	}
-	if (cfg.max_lines) |ml| {
-		sf.max_lines = ml;
-	}
-    }
-
-    if (persistence.semantic) {
-        if (cfg.default_state) |ds| {
-            sf.default_state = switch (ds) {
-                .opened => .opened,
-                .closed => .closed,
-            };
-            sf.default_state_set = true;
-        }
 	// Apply open/close/show/hide from CLI
 	for (cfg.open_literals.items) |lit| {
 		// Remove from close if present
@@ -2339,7 +2315,6 @@ fn persistState(
 			try sf.addEntry(&sf.hide_entries, .{ .value = val, .kind = re.kind, .negated = re.negated });
 		}
 	}
-    }
 
 	// Write to temp file then rename (atomic)
 	const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
@@ -2355,7 +2330,6 @@ fn persistState(
 	}
 
 	try std.Io.Dir.cwd().rename(tmp_path, std.Io.Dir.cwd(), state_path, io);
-	_ = effective; // used in caller for needs_migration check
 }
 /// Remove entries from a list that match a given value.
 /// Uses swapRemove instead of orderedRemove to avoid O(n) shifts per removal.
@@ -2664,56 +2638,9 @@ test "parseArgs: depth flag" {
 		.config => |*cfg| {
 			defer cfg.deinit(std.testing.allocator);
 			try std.testing.expectEqual(@as(u32, 3), cfg.depth.?);
-			try std.testing.expect(cfg.state_modified);
 		},
 		else => return error.TestExpectedConfig,
 	}
-}
-
-test "persistence policy classifies context and semantic mutations as a set" {
-    const Case = struct {
-        policy: PersistencePolicy,
-        actual_stdout_is_tty: bool,
-        expected: PersistenceDecision,
-    };
-    const cases = [_]Case{
-        .{ .policy = .automatic, .actual_stdout_is_tty = true, .expected = .{ .presentation = true, .semantic = true, .migration = true } },
-        .{ .policy = .automatic, .actual_stdout_is_tty = false, .expected = .{ .presentation = false, .semantic = true, .migration = false } },
-        .{ .policy = .temporary, .actual_stdout_is_tty = true, .expected = .{ .presentation = false, .semantic = false, .migration = false } },
-        .{ .policy = .persistent, .actual_stdout_is_tty = false, .expected = .{ .presentation = true, .semantic = true, .migration = true } },
-    };
-    for (cases) |case| {
-        try std.testing.expectEqualDeep(case.expected, resolvePersistence(case.policy, case.actual_stdout_is_tty));
-    }
-}
-
-test "persistence provenance renders approved terminal and captured forms exactly" {
-    i18n.setLocale(.en);
-
-    var cfg = CliConfig{
-        .depth = 2,
-        .state_modified = true,
-        .presentation_modified = true,
-        .actual_stdout_is_tty = false,
-        .actual_stderr_is_tty = false,
-    };
-    var captured: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer captured.deinit();
-    try writePersistenceReasons(&captured.writer, &cfg);
-    try std.testing.expectEqualStrings(
-        "Note: --depth: not persisted because stdout is not a terminal; use --persist/--save to override. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note.\n",
-        captured.written(),
-    );
-
-    cfg.actual_stdout_is_tty = true;
-    cfg.actual_stderr_is_tty = true;
-    var terminal: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer terminal.deinit();
-    try writePersistenceReasons(&terminal.writer, &cfg);
-    try std.testing.expectEqualStrings(
-        "\x1b[2;3mNote: --depth: persisted because stdout is a terminal; use --temp to make this run-only. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note.\x1b[0m\n",
-        terminal.written(),
-    );
 }
 
 test "parseArgs: depth flag missing value" {
@@ -2771,7 +2698,6 @@ test "parseArgs: --no-symlink-targets and --no-targets" {
 				defer cfg.deinit(A);
 				try std.testing.expect(cfg.no_symlink_targets);
 				try std.testing.expect(cfg.hide_hyperlinks_run);
-				try std.testing.expect(!cfg.state_modified);
 			},
 			else => return error.TestExpectedConfig,
 		}
@@ -2887,7 +2813,6 @@ test "parseArgs: default opened" {
 		.config => |*cfg| {
 			defer cfg.deinit(std.testing.allocator);
 			try std.testing.expectEqual(DefaultState.opened, cfg.default_state.?);
-			try std.testing.expect(cfg.state_modified);
 		},
 		else => return error.TestExpectedConfig,
 	}

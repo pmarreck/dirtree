@@ -3,6 +3,7 @@ const ansi = @import("ansi.zig");
 const icons = @import("icons.zig");
 const dir_scan = @import("dir_scan.zig");
 const path_eval = @import("path_eval.zig");
+const provenance = @import("view_provenance.zig");
 const i18n = @import("i18n/mod.zig");
 const runtime = @import("runtime.zig");
 const html_render = @import("html_render.zig");
@@ -106,6 +107,7 @@ pub const RenderConfig = struct {
 	note_column: usize = 40,
 	note_aligner: ?*Aligner = null,
 	note_leader: bool = false,
+	inherited_rules: ?*provenance.AppliedRules = null,
 	max_depth: u32 = 4,
 	show_hidden: bool = false,
 	sort_mode: dir_scan.SortMode = .modified,
@@ -155,6 +157,7 @@ pub fn renderTree(
 		aligner.measuring = true;
 		var mcfg = config;
 		mcfg.note_aligner = &aligner;
+		mcfg.inherited_rules = null;
 		var mtracker = ColumnTracker{ .inner = null };
 		try renderRootHeader(allocator, &mtracker, abs_dir, mcfg, effective);
 		var mstats = TreeStats{};
@@ -295,7 +298,7 @@ fn renderDir(
 	defer dir_scan.freeEntries(allocator, entries);
 
 	// First pass: evaluate + filter entries (shared with the other render path).
-	var visible = try collectVisible(allocator, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, stats);
+	var visible = try collectVisible(allocator, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, stats, depth_left);
 	defer {
 		for (visible.items) |v| allocator.free(v.child_rel);
 		visible.deinit(allocator);
@@ -521,7 +524,7 @@ fn renderDirFocused(
 	defer dir_scan.freeEntries(allocator, entries);
 
 	// First pass: evaluate + filter entries (shared with the other render path).
-	var visible = try collectVisible(allocator, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, stats);
+	var visible = try collectVisible(allocator, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, stats, depth_left);
 	defer {
 		for (visible.items) |v| allocator.free(v.child_rel);
 		visible.deinit(allocator);
@@ -631,6 +634,7 @@ fn collectVisible(
 	priority_files: ?*const std.StringHashMapUnmanaged(void),
 	config: RenderConfig,
 	stats: *TreeStats,
+	depth_left: u32,
 ) !std.ArrayListUnmanaged(VisibleEntry) {
 	var visible = std.ArrayListUnmanaged(VisibleEntry).empty;
 	errdefer {
@@ -657,6 +661,11 @@ fn collectVisible(
 			priority_dirs,
 			priority_files,
 		);
+
+		if (config.inherited_rules) |rules| {
+			try rules.remember(eval_result.visibility_rule);
+			if (depth_left > 1) try rules.remember(eval_result.expansion_rule);
+		}
 
 		if (eval_result.is_hidden) {
 			// Don't count .dirtree-state in hidden totals (silently excluded)
@@ -728,7 +737,7 @@ pub fn buildHtmlTree(
 	const entries = dir_scan.scanDir(arena, scan_path, config.sort_mode, config.sort_direction) catch return &.{};
 
 	var stats = TreeStats{};
-	const visible = try collectVisible(arena, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, &stats);
+	const visible = try collectVisible(arena, entries, rel_dir, parent_closed, effective, priority_dirs, priority_files, config, &stats, depth_left);
 
 	const nodes = try arena.alloc(html_render.HtmlNode, visible.items.len);
 	for (visible.items, 0..) |vis, i| {

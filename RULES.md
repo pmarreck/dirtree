@@ -44,7 +44,7 @@ documented justification (and usually a conversation with Peter).
     `gh` is fine for PRs/issues/releases. Commit messages carry **no**
     AI attribution (enforced by a pre-commit hook).
 
-11. **Build via the top-level scripts.** Use `./build` / `./run-tests` (nix-sandboxed).
+11. **Build via the top-level scripts.** Use `./build` and `./test` (Nix).
     Do not `nix develop -c zig build` for native builds (Zig's bundled libSystem
     stubs don't cover current macOS).
 

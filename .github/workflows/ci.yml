@@ -92,9 +92,9 @@ jobs:
         run: |
           export PATH="$PWD/zig-out/bin:$PATH"
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            "$(brew --prefix)/bin/bash" test/dirtree_test
+            "$(brew --prefix)/bin/bash" tests/dirtree_test
           else
-            bash test/dirtree_test
+            bash tests/dirtree_test
           fi
 
       - name: Upload binary

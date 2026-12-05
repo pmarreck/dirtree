@@ -3,6 +3,7 @@ const state_mod = @import("state.zig");
 const regex_lib = @import("pcre2.zig");
 const regex_mod = @import("regex.zig");
 const runtime = @import("runtime.zig");
+const provenance = @import("view_provenance.zig");
 
 /// Match type for path evaluation - how a path was matched.
 pub const MatchType = enum {
@@ -30,6 +31,8 @@ pub const PathEvalResult = struct {
 	is_closed: bool,
 	/// True when a hide rule matched but SCM priority forced the path visible.
 	scm_kept: bool = false,
+	visibility_rule: ?provenance.Setting = null,
+	expansion_rule: ?provenance.Setting = null,
 };
 
 /// A compiled regex test entry.
@@ -38,6 +41,7 @@ pub const RegexInfo = struct {
 	negated: bool,
 	original_pattern: []const u8, // pattern as stored in state file (glob or regex)
 	kind: state_mod.PatternKind,
+	source: ?[]const u8 = null,
 };
 
 pub const CompiledRegex = struct {
@@ -46,6 +50,7 @@ pub const CompiledRegex = struct {
 	compiled: regex_lib.Regex,
 	original_pattern: []const u8 = "", // the original pattern (glob or regex) for round-trip serialization
 	kind: state_mod.PatternKind = .regex, // the original kind for serialization
+	source: ?[]const u8 = null,
 
 	pub fn deinit(self: *CompiledRegex) void {
 		self.compiled.deinit();
@@ -64,6 +69,8 @@ pub const CompiledRegex = struct {
 /// Used for path evaluation during tree rendering.
 pub const EffectiveState = struct {
 	allocator: std.mem.Allocator,
+
+	scalar_sources: provenance.ScalarSources = .{},
 
 	// Defaults
 	default_state: ?state_mod.DefaultState = null,
@@ -85,10 +92,10 @@ pub const EffectiveState = struct {
 	annotations: std.StringHashMapUnmanaged([]const u8) = .empty,
 
 	// Literal hash maps
-	open_literals: std.StringHashMapUnmanaged(void) = .empty,
-	close_literals: std.StringHashMapUnmanaged(void) = .empty,
-	show_literals: std.StringHashMapUnmanaged(void) = .empty,
-	hide_literals: std.StringHashMapUnmanaged(void) = .empty,
+	open_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	close_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	show_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	hide_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
 
 	// Compiled regex tests
 	open_regexes: std.ArrayListUnmanaged(CompiledRegex) = .empty,
@@ -226,7 +233,21 @@ pub const EffectiveState = struct {
 			}
 		}
 
+		const visibility_rule: ?provenance.Setting = if (scm_kept or show_hidden) null else if (hide_type != .none)
+			inheritedMatch("hide", rel, hide_type, &self.hide_literals, &self.hide_regexes)
+		else if (show_type != .none)
+			inheritedMatch("show", rel, show_type, &self.show_literals, &self.show_regexes)
+		else null;
+		const expansion_rule: ?provenance.Setting = if (!is_dir or is_hidden or parent_closed or (priority_dirs != null and priority_dirs.?.contains(rel))) null else if (close_type != .none)
+			inheritedMatch("close", rel, close_type, &self.close_literals, &self.close_regexes)
+		else if (open_type != .none)
+			inheritedMatch("open", rel, open_type, &self.open_literals, &self.open_regexes)
+		else if (self.scalar_sources.default_state) |source|
+			.{ .source = source, .key = "default", .value = if (is_closed) "closed" else "opened" }
+		else null;
 		return .{
+			.visibility_rule = visibility_rule,
+			.expansion_rule = expansion_rule,
 			.is_hidden = is_hidden,
 			.is_closed = is_closed,
 			.scm_kept = scm_kept,
@@ -239,7 +260,7 @@ pub const EffectiveState = struct {
 	fn matchCategory(
 		self: *EffectiveState,
 		rel: []const u8,
-		literals: *const std.StringHashMapUnmanaged(void),
+		literals: *const std.StringHashMapUnmanaged(?[]const u8),
 		regexes: *const std.ArrayListUnmanaged(CompiledRegex),
 		combined: *?regex_lib.Regex,
 	) regex_lib.Error!MatchType {
@@ -273,9 +294,37 @@ pub const EffectiveState = struct {
 	}
 };
 
+/// Return the origin of a winning rule. A matching local regex already
+/// explains the same decision, so reporting an ancestor's regex would mislead.
+fn inheritedMatch(
+	key: []const u8,
+	rel: []const u8,
+	kind: MatchType,
+	literals: *const std.StringHashMapUnmanaged(?[]const u8),
+	regexes: *const std.ArrayListUnmanaged(CompiledRegex),
+) ?provenance.Setting {
+	if (kind == .literal) {
+		const source = (literals.get(rel) orelse return null) orelse return null;
+		return .{ .source = source, .key = key, .value = rel };
+	}
+	for (regexes.items) |regex| {
+		if (regex.source != null) break;
+	} else return null;
+	var candidate: ?provenance.Setting = null;
+	for (@constCast(regexes).items) |*regex| {
+		if (!(regex.matches(rel) catch |err| regexMatchFatal(rel, err))) continue;
+		const source = regex.source orelse return null;
+		const value = regex.original_pattern;
+		if (candidate == null or std.mem.lessThan(u8, value, candidate.?.value))
+			candidate = .{ .source = source, .key = key, .value = value };
+	}
+	return candidate;
+}
+
 /// Intermediate state accumulated from parent directories.
 const InheritedState = struct {
 	allocator: std.mem.Allocator,
+	scalar_sources: provenance.ScalarSources = .{},
 
 	// Defaults
 	default_state: ?state_mod.DefaultState = null,
@@ -297,10 +346,10 @@ const InheritedState = struct {
 	note_column: ?u32 = null,
 
 	// Literal maps
-	open_literals: std.StringHashMapUnmanaged(void) = .empty,
-	close_literals: std.StringHashMapUnmanaged(void) = .empty,
-	show_literals: std.StringHashMapUnmanaged(void) = .empty,
-	hide_literals: std.StringHashMapUnmanaged(void) = .empty,
+	open_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	close_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	show_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
+	hide_literals: std.StringHashMapUnmanaged(?[]const u8) = .empty,
 
 	// Regex maps (pattern -> info, for deduplication; key is compiled regex pattern)
 	open_regex_map: std.StringHashMapUnmanaged(RegexInfo) = .empty,
@@ -347,7 +396,10 @@ const InheritedState = struct {
 
 	/// Merge a parsed state file into this inherited state.
 	/// This is called for each parent directory's state file, from root to target.
-	fn mergeFrom(self: *InheritedState, sf: *const state_mod.StateFile) !void {
+	fn mergeFrom(self: *InheritedState, sf: *const state_mod.StateFile, source: ?[]const u8) !void {
+		inline for (std.meta.fields(provenance.ScalarSources)) |field| {
+			if (@field(sf, field.name) != null) @field(self.scalar_sources, field.name) = source;
+		}
 		const a = self.allocator;
 
 		// Scalars: current overrides inherited if set
@@ -387,28 +439,28 @@ const InheritedState = struct {
 		for (sf.open_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try self.dupeStr(entry.value);
-				try self.open_literals.put(a, key, {});
+				try self.open_literals.put(a, key, source);
 				_ = self.close_literals.fetchRemove(key);
 			}
 		}
 		for (sf.close_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try self.dupeStr(entry.value);
-				try self.close_literals.put(a, key, {});
+				try self.close_literals.put(a, key, source);
 				_ = self.open_literals.fetchRemove(key);
 			}
 		}
 		for (sf.show_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try self.dupeStr(entry.value);
-				try self.show_literals.put(a, key, {});
+				try self.show_literals.put(a, key, source);
 				_ = self.hide_literals.fetchRemove(key);
 			}
 		}
 		for (sf.hide_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try self.dupeStr(entry.value);
-				try self.hide_literals.put(a, key, {});
+				try self.hide_literals.put(a, key, source);
 				_ = self.show_literals.fetchRemove(key);
 			}
 		}
@@ -419,7 +471,7 @@ const InheritedState = struct {
 			if (entry.kind != .literal) {
 				const key = try self.entryToRegexKey(entry);
 				const orig = try self.dupeStr(entry.value);
-				try self.open_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind });
+				try self.open_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind, .source = source });
 				_ = self.close_regex_map.fetchRemove(key);
 			}
 		}
@@ -427,7 +479,7 @@ const InheritedState = struct {
 			if (entry.kind != .literal) {
 				const key = try self.entryToRegexKey(entry);
 				const orig = try self.dupeStr(entry.value);
-				try self.close_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind });
+				try self.close_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind, .source = source });
 				_ = self.open_regex_map.fetchRemove(key);
 			}
 		}
@@ -435,7 +487,7 @@ const InheritedState = struct {
 			if (entry.kind != .literal) {
 				const key = try self.entryToRegexKey(entry);
 				const orig = try self.dupeStr(entry.value);
-				try self.show_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind });
+				try self.show_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind, .source = source });
 				_ = self.hide_regex_map.fetchRemove(key);
 			}
 		}
@@ -443,7 +495,7 @@ const InheritedState = struct {
 			if (entry.kind != .literal) {
 				const key = try self.entryToRegexKey(entry);
 				const orig = try self.dupeStr(entry.value);
-				try self.hide_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind });
+				try self.hide_regex_map.put(a, key, .{ .negated = entry.negated, .original_pattern = orig, .kind = entry.kind, .source = source });
 				_ = self.show_regex_map.fetchRemove(key);
 			}
 		}
@@ -511,7 +563,7 @@ pub fn buildEffectiveState(allocator: std.mem.Allocator, abs_dir: []const u8) !E
 		var sf = try state_mod.parseStateFile(allocator, content);
 		defer sf.deinit();
 
-		try inherited.mergeFrom(&sf);
+		try inherited.mergeFrom(&sf, state_dirs.items[i]);
 	}
 
 	// Read the target directory's own state file
@@ -773,6 +825,12 @@ fn rebuildEffectiveState(
 	var effective = EffectiveState{ .allocator = allocator };
 	errdefer effective.deinit();
 
+	inline for (std.meta.fields(provenance.ScalarSources)) |field| {
+		if (local == null or @field(local.?, field.name) == null) {
+			if (@field(inherited.scalar_sources, field.name)) |source|
+				@field(effective.scalar_sources, field.name) = try effective.dupeStr(source);
+		}
+	}
 	// Scalars: local beats inherited
 	if (local) |sf| {
 		if (sf.default_state_set) {
@@ -806,28 +864,28 @@ fn rebuildEffectiveState(
 		var iter = inherited.open_literals.iterator();
 		while (iter.next()) |entry| {
 			const key = try effective.dupeStr(entry.key_ptr.*);
-			try effective.open_literals.put(allocator, key, {});
+			try effective.open_literals.put(allocator, key, if (entry.value_ptr.*) |src| try effective.dupeStr(src) else null);
 		}
 	}
 	{
 		var iter = inherited.close_literals.iterator();
 		while (iter.next()) |entry| {
 			const key = try effective.dupeStr(entry.key_ptr.*);
-			try effective.close_literals.put(allocator, key, {});
+			try effective.close_literals.put(allocator, key, if (entry.value_ptr.*) |src| try effective.dupeStr(src) else null);
 		}
 	}
 	{
 		var iter = inherited.show_literals.iterator();
 		while (iter.next()) |entry| {
 			const key = try effective.dupeStr(entry.key_ptr.*);
-			try effective.show_literals.put(allocator, key, {});
+			try effective.show_literals.put(allocator, key, if (entry.value_ptr.*) |src| try effective.dupeStr(src) else null);
 		}
 	}
 	{
 		var iter = inherited.hide_literals.iterator();
 		while (iter.next()) |entry| {
 			const key = try effective.dupeStr(entry.key_ptr.*);
-			try effective.hide_literals.put(allocator, key, {});
+			try effective.hide_literals.put(allocator, key, if (entry.value_ptr.*) |src| try effective.dupeStr(src) else null);
 		}
 	}
 
@@ -858,25 +916,25 @@ fn rebuildEffectiveState(
 		for (sf.open_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try effective.dupeStr(entry.value);
-				try effective.open_literals.put(allocator, key, {});
+				try effective.open_literals.put(allocator, key, null);
 			}
 		}
 		for (sf.close_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try effective.dupeStr(entry.value);
-				try effective.close_literals.put(allocator, key, {});
+				try effective.close_literals.put(allocator, key, null);
 			}
 		}
 		for (sf.show_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try effective.dupeStr(entry.value);
-				try effective.show_literals.put(allocator, key, {});
+				try effective.show_literals.put(allocator, key, null);
 			}
 		}
 		for (sf.hide_entries.items) |entry| {
 			if (entry.kind == .literal) {
 				const key = try effective.dupeStr(entry.value);
-				try effective.hide_literals.put(allocator, key, {});
+				try effective.hide_literals.put(allocator, key, null);
 			}
 		}
 	}
@@ -1036,6 +1094,11 @@ fn compileRegexMap(
 			.compiled = compiled,
 			.original_pattern = owned_original,
 			.kind = info.kind,
+			.source = if (info.source) |src| blk: {
+				const copy = try allocator.dupe(u8, src);
+				try strings.append(allocator, copy);
+				break :blk copy;
+			} else null,
 		});
 	}
 }
@@ -1102,7 +1165,7 @@ test "evaluatePath: basic hidden" {
 
 	// Add "secret" to hide_literals
 	const key = try es.dupeStr("secret");
-	try es.hide_literals.put(allocator, key, {});
+	try es.hide_literals.put(allocator, key, null);
 
 	const result = es.evaluatePath("secret", false, false, true, null, null);
 	try std.testing.expect(result.is_hidden);
@@ -1115,7 +1178,7 @@ test "evaluatePath: basic closed" {
 	defer es.deinit();
 
 	const key = try es.dupeStr(".git");
-	try es.close_literals.put(allocator, key, {});
+	try es.close_literals.put(allocator, key, null);
 
 	const result = es.evaluatePath(".git", false, false, true, null, null);
 	try std.testing.expect(!result.is_hidden);
@@ -1138,7 +1201,7 @@ test "evaluatePath: open overrides default closed" {
 
 	es.default_state = .closed;
 	const key = try es.dupeStr("src");
-	try es.open_literals.put(allocator, key, {});
+	try es.open_literals.put(allocator, key, null);
 
 	const result = es.evaluatePath("src", false, false, true, null, null);
 	try std.testing.expect(!result.is_closed);
@@ -1161,7 +1224,7 @@ test "evaluatePath: show_hidden overrides hide" {
 	defer es.deinit();
 
 	const key = try es.dupeStr("secret");
-	try es.hide_literals.put(allocator, key, {});
+	try es.hide_literals.put(allocator, key, null);
 
 	const result = es.evaluatePath("secret", false, true, true, null, null);
 	try std.testing.expect(!result.is_hidden);
@@ -1174,7 +1237,7 @@ test "evaluatePath: literal beats regex in open/close conflict" {
 
 	// open literal "src"
 	const key = try es.dupeStr("src");
-	try es.open_literals.put(allocator, key, {});
+	try es.open_literals.put(allocator, key, null);
 
 	// close regex that matches "src"
 	const pattern = try es.dupeStr("^src$");
@@ -1197,9 +1260,9 @@ test "evaluatePath: open literal vs close literal same-type conflict resolves cl
 
 	// Same path is matched by BOTH an open literal AND a close literal.
 	const open_key = try es.dupeStr("src");
-	try es.open_literals.put(allocator, open_key, {});
+	try es.open_literals.put(allocator, open_key, null);
 	const close_key = try es.dupeStr("src");
-	try es.close_literals.put(allocator, close_key, {});
+	try es.close_literals.put(allocator, close_key, null);
 
 	const result = es.evaluatePath("src", false, false, true, null, null);
 	// Documented intent (path_eval.zig ~:163): same-type conflict lets close win.
@@ -1240,9 +1303,9 @@ test "evaluatePath: show literal vs hide literal same-type conflict resolves hid
 
 	// Same path is matched by BOTH a show literal AND a hide literal.
 	const show_key = try es.dupeStr("secret");
-	try es.show_literals.put(allocator, show_key, {});
+	try es.show_literals.put(allocator, show_key, null);
 	const hide_key = try es.dupeStr("secret");
-	try es.hide_literals.put(allocator, hide_key, {});
+	try es.hide_literals.put(allocator, hide_key, null);
 
 	const result = es.evaluatePath("secret", false, false, true, null, null);
 	// Parallel to the open/close case: same-type conflict lets hide win.
@@ -1283,7 +1346,7 @@ test "evaluatePath: priority_files force-shows hide-matched path with scm_kept" 
 
 	// Path is hide-matched...
 	const hide_key = try es.dupeStr("build/out.o");
-	try es.hide_literals.put(allocator, hide_key, {});
+	try es.hide_literals.put(allocator, hide_key, null);
 
 	// ...but present in priority_files (an SCM working-copy change).
 	var pf = std.StringHashMapUnmanaged(void){};
@@ -1324,7 +1387,7 @@ test "evaluatePath: priority dirs override" {
 
 	es.default_state = .closed;
 	const hide_key = try es.dupeStr("src");
-	try es.hide_literals.put(allocator, hide_key, {});
+	try es.hide_literals.put(allocator, hide_key, null);
 
 	// Set up priority
 	var pd = std.StringHashMapUnmanaged(void){};
@@ -1439,7 +1502,7 @@ test "combined regex: multiple non-negated hide patterns" {
 	// Build a state file with multiple hide regex patterns
 	var sf = try state_mod.parseStateFile(allocator, "ver=1.2\nhide=[\n\t/\\.log$/\n\t/\\.tmp$/\n\t/\\.bak$/\n]");
 	defer sf.deinit();
-	try inherited.mergeFrom(&sf);
+	try inherited.mergeFrom(&sf, null);
 
 	var es = try rebuildEffectiveState(allocator, &inherited, null);
 	defer es.deinit();
@@ -1472,7 +1535,7 @@ test "combined regex: negated + non-negated mix" {
 	// and a show pattern for specific files
 	var sf = try state_mod.parseStateFile(allocator, "ver=1.2\nhide=[\n\t/\\.log$/\n\t!/\\.zig$/\n]");
 	defer sf.deinit();
-	try inherited.mergeFrom(&sf);
+	try inherited.mergeFrom(&sf, null);
 
 	var es = try rebuildEffectiveState(allocator, &inherited, null);
 	defer es.deinit();
@@ -1503,7 +1566,7 @@ test "InheritedState.mergeFrom: mutual exclusion" {
 	// First state file: close .git
 	var sf1 = try state_mod.parseStateFile(allocator, "ver=1.1\nclose=[\n\t.git\n]");
 	defer sf1.deinit();
-	try inherited.mergeFrom(&sf1);
+	try inherited.mergeFrom(&sf1, null);
 
 	try std.testing.expect(inherited.close_literals.contains(".git"));
 	try std.testing.expect(!inherited.open_literals.contains(".git"));
@@ -1511,7 +1574,7 @@ test "InheritedState.mergeFrom: mutual exclusion" {
 	// Second state file: open .git (should remove from close)
 	var sf2 = try state_mod.parseStateFile(allocator, "ver=1.1\nopen=[\n\t.git\n]");
 	defer sf2.deinit();
-	try inherited.mergeFrom(&sf2);
+	try inherited.mergeFrom(&sf2, null);
 
 	try std.testing.expect(inherited.open_literals.contains(".git"));
 	try std.testing.expect(!inherited.close_literals.contains(".git"));

@@ -62,7 +62,7 @@ Bleeding-edge rolling builds from every push to `yolo` are at the [`latest` prer
   - Auto-simple mode can kick in for non-TTY outputs via `DIRTREE_AUTO_SIMPLE`.
   - Prefer decorating or simplifying via environment? Set `DIRTREE_SIMPLE=1` or `DIRTREE_DECORATED=1` to force either mode without changing scripts.
 - **Deterministic decoration toggles**
-  - `--no-color`/`--color` and `--no-hyperlinks`/`--hyperlinks` are presentation settings: they persist automatically when stdout is a real terminal and remain one-shot when stdout is piped or redirected. Use `--persist` (alias `--save`) or `--temp` to choose explicitly. `--no-icons` always affects only the current run. Handy for diff-friendly logs or reproducible CI artifacts.
+  - `--no-color`/`--color`, `--no-hyperlinks`/`--hyperlinks`, and `--no-icons` affect the current run. Use `dirtree color on` or `dirtree color off` to save a color preference.
 - **SCM awareness**
   - When a Git or Jujutsu repo is detected, paths reported as modified/untracked are forced visible and opened even if state rules would hide them. Because of this, `--hide`-ing a path that's in the current working-copy changeset is a no-op — it stays visible — and the summary reports how many were kept (e.g. `1 file not hidden due to inclusion in the current git/jj changeset`), so the behavior isn't silently surprising. In a colocated repo (both `.git` and `.jj`), **jj's changeset governs**. Set `DIRTREE_SCM_CHANGES_STAY_HIDDEN_OR_CLOSED=1` to opt out.
 - **CLI conveniences**
@@ -168,27 +168,25 @@ nix build
 
 `./build` prints a one-line warning (never blocks) if the `nixpkgs` pinned in `flake.lock` is more than 7 days old, with a suggested `nix flake update`. Tune the threshold with `FLAKE_LOCK_STALE_DAYS=N`, or set it to `0` to silence the check.
 
-State lives in `.dirtree-state` at the root of whatever directory you run `dirtree` inside. Commit or share those files if you want collaborators (or your future self) to inherit the same view. A plain `dirtree [PATH]` listing never creates or edits state. Shared-view edits (`--open`, `--close`, `--show`, `--hide`) persist by default; presentation changes follow the terminal-sensitive policy below.
+Saved commands write `.dirtree-state` in the current directory. Commit or share those files to share your view. Listing the tree never writes settings, regardless of where the output goes.
 
 The repo includes `dirtree-state.suggested-default-home-dir`, a sample config you can copy to `$HOME/.dirtree-state` if you want global defaults that apply to every subdirectory beneath your home directory. Feel free to tweak it to match your own "baseline" structure before adopting it.
 
 ### Persistence, sorting, and depth
 
-- Presentation settings—including `--depth`, `--sort`, `--asc`/`--desc`, color, hyperlinks, and `--max-lines`—persist automatically when stdout is a **real terminal**. When stdout is piped, redirected, captured by an agent, or used by CI, those settings affect only that invocation.
-- Shared-view edits (`--open`, `--close`, `--show`, `--hide`) persist by default even without a terminal because they describe the project tree rather than one caller's preferred presentation. `--temp` still makes them one-shot.
-- `--persist` and its alias `--save` explicitly save accompanying settings. `-t`/`--temp`/`--temporary` explicitly keep them run-only. The later CLI flag wins if both appear; an explicit CLI choice overrides `DIRTREE_TEMP=1`, which in turn overrides the terminal-derived default.
-- `-d/--depth N` changes how deep the tree is rendered (default depth is 4). For a durable non-interactive change use `dirtree --depth 3 --save`; for a one-off interactive peek use `dirtree --depth 1 --temp`.
+- Use `--open` (`-o`), `--close` (`-c`), `--show` (`-s`), and `--hide` (`-H`) for one listing. Use `open` (`o`), `close` (`c`), `show` (`s`), and `hide` (`h`) to save rules. Pass one command per invocation. Path commands accept several operands, and `dirtree hide -- -scratch` accepts a path starting with a dash.
+- Use `dirtree depth 3` or `dirtree depth=3` to save depth. Use `--depth 3` or `--depth=3` for one listing. The default depth is 4. Opening a directory still respects the depth limit.
+- Use `dirtree color on`, `dirtree color off`, or `dirtree default opened|closed` to save those preferences. Other saved preferences can be edited in `.dirtree-state`. Run `dirtree rewrite-settings` to rewrite the local state in the current format.
+- The retired `--temp`, `--persist`, and `--save` flags return a usage error with replacement commands.
 - `--sort MODE` accepts `modified` (default, newest-first) or `alpha` (lexicographic). Pair it with `--asc` or `--desc` to flip the direction.
-- When a persistable setting is supplied without an explicit CLI policy, dirtree writes a dim-italic note to stderr naming the setting, the decision, and its reason. Plain listings and explicit `--temp`/`--persist`/`--save` calls stay silent. Set `DIRTREE_MUTE_PERSISTENCE_REASON=1` to silence implicit-decision notes.
+- The stderr footer names the parent state file for inherited settings used in a listing. Local settings can override them. The footer uses dim italics when stderr is a terminal.
 
 ### Mode environment variables
 
 - `DIRTREE_SIMPLE=1` forces simple mode without passing `--simple`.
 - `DIRTREE_DECORATED=1` behaves like `--decorated`, keeping colors, hyperlinks, and glyphs even when piping dirtree's output.
 - `DIRTREE_AUTO_SIMPLE=1` automatically switches to simple mode whenever stdout isn't a TTY.
-- `DIRTREE_TEMP=1` makes supplied settings run-only unless a later explicit `--persist`/`--save` overrides it.
-- `DIRTREE_MUTE_PERSISTENCE_REASON=1` suppresses implicit persistence-decision notes.
-- `PIPED_STDOUT=0|1` overrides display decoration detection in non-interactive contexts (e.g., `PIPED_STDOUT=0` restores hyperlinks and contextual color for tests). Persistence deliberately uses the real stdout descriptor instead, so this display-test override cannot accidentally write state.
+- `PIPED_STDOUT=0|1` overrides display decoration detection in non-interactive contexts (e.g., `PIPED_STDOUT=0` restores hyperlinks and contextual color for tests).
 
 ### Localization
 
@@ -213,10 +211,10 @@ The cache lives at `${XDG_CACHE_HOME:-$HOME/.cache}/dirtree/update_check`. It's 
 Respecting `NO_COLOR` is automatic.
 ## Tests
 
-Run all tests (Zig unit tests + bash integration tests):
+Run all tests (Zig unit tests, Bash integration tests, and build-tooling checks):
 
 ```bash
-./run-tests
+./test
 ```
 
 Or individually:
@@ -225,8 +223,8 @@ Or individually:
 # Zig unit tests
 zig build test
 
-# Bash integration tests (103 tests)
-./test/dirtree_test
+# Bash integration tests
+./tests/dirtree_test
 
 # From anywhere on your PATH:
 dirtree --test

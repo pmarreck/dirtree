@@ -65,10 +65,6 @@ of state + scanned entries).
 
 - `./build` — builds via `nix build` (sandboxed; avoids host-OS libSystem issues),
   copies to `zig-out/bin/dirtree`.
-- `./run-tests` — Zig unit tests (`zig build test`) + Bash integration tests
-  (`test/dirtree_test`) + build-tooling tests (`test/build_staleness_test`).
-  **Named `run-tests`, not the canonical `./test`, on purpose:** the integration
-  tests live in the `test/` **directory**, so a `./test` file would collide with
-  it. `run-tests` is the single master runner.
+- `./test` runs the Zig tests through Nix, then the Bash integration and build-tooling tests in `tests/`.
 - Garnix CI evaluates `packages.*` / `checks.*` from `flake.nix` across all 5
   targets on every push.

@@ -220,6 +220,8 @@ pub fn tr() *const Strings {
     return stringsFor(current_locale);
 }
 
+pub const english = en.strings;
+
 /// Get the Strings for a specific locale.
 /// The CLI alias array for a locale (mirrors stringsFor).
 const locale_cli_alias_table = blk: {

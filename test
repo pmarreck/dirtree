@@ -3,10 +3,11 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR" || exit 1
 errors=0
 
 echo "=== Zig unit tests ==="
-if zig build test 2>&1; then
+if nix build --no-link ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).test"; then
 	echo "Zig unit tests: PASS"
 else
 	echo "Zig unit tests: FAIL"
@@ -15,29 +16,29 @@ fi
 
 echo ""
 echo "=== Bash integration tests ==="
-if [[ -x "$SCRIPT_DIR/test/dirtree_test" ]]; then
-	if "$SCRIPT_DIR/test/dirtree_test" 2>&1; then
+if test_package=$(nix build --no-link --print-out-paths .); then
+	if DIRTREE_BIN="$test_package/bin/dirtree" nix develop -c bash "$SCRIPT_DIR/tests/dirtree_test" 2>&1; then
 		echo "Integration tests: PASS"
 	else
 		((errors+=$?))
 		echo "Integration tests: FAIL"
 	fi
 else
-	echo "Integration test script not found at $SCRIPT_DIR/test/dirtree_test"
+	echo "Unable to build the CLI for integration tests"
 	((errors++))
 fi
 
 echo ""
 echo "=== Build-tooling tests (flake staleness) ==="
-if [[ -x "$SCRIPT_DIR/test/build_staleness_test" ]]; then
-	if "$SCRIPT_DIR/test/build_staleness_test" 2>&1; then
+if [[ -x "$SCRIPT_DIR/tests/build_staleness_test" ]]; then
+	if "$SCRIPT_DIR/tests/build_staleness_test" 2>&1; then
 		echo "Build-tooling tests: PASS"
 	else
 		((errors++))
 		echo "Build-tooling tests: FAIL"
 	fi
 else
-	echo "Build-tooling test script not found at $SCRIPT_DIR/test/build_staleness_test"
+	echo "Build-tooling test script not found at $SCRIPT_DIR/tests/build_staleness_test"
 	((errors++))
 fi
 

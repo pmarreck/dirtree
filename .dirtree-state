@@ -15,7 +15,7 @@ hide=[
 ]
 
 annotate=[
-	MISTAKES.md = Errors-made log for future sessions (jj rebase ancestor-drop near-miss)
+	MISTAKES.md = Incident log with evidence and prevention steps
 	PLAN.md = Audit remediation checklist + Done log
 	PROJECT_OVERVIEW.md = Project goals, architecture map, terminology
 	RULES.md = Hard invariants that must never be violated without strong justification
@@ -34,7 +34,7 @@ annotate=[
 	src/i18n/mod.zig = Locale registry: code()=@tagName, parseLocaleCode, available_codes, cli_alias_map
 	src/i18n/strings.zig = Strings schema (all user-facing fields) + CliArg enum; completeness enforced
 	src/icons.zig = Nerd Font icon map: extension + filename StaticStringMaps, getFileIcon precedence
-	src/main.zig = CLI parsing/orchestration; real-TTY presentation persistence, shared-view persistence, provenance notes; HTML output routing
+	src/main.zig = CLI parsing and orchestration, saved view commands, and output routing
 	src/path_eval.zig = open/close/show/hide evaluation and same-type precedence rules
 	src/pcre2.zig = PCRE2 wrapper: compile/find/matches/partialMatch, DFA mode, UTF-8+UCP, OOM-propagating
 	src/regex.zig = Glob to regex conversion, escape-aware isGlobPattern, pattern-kind detection
@@ -43,5 +43,6 @@ annotate=[
 	src/state.zig = .dirtree-state parse/serialize, inheritance chain, parseBool truthy parser
 	src/threshold_writer.zig = Streaming Writer that buffers to a line threshold then warns+flushes+streams (single-walk large-output warning)
 	src/tree_render.zig = Pure terminal/HTML tree rendering; resolves CLI/state/TTY decoration precedence and color overrides
+	src/view_provenance.zig = Records applied inherited rules and formats their source for the stderr footer
 	src/update_check.zig = Background newer-release check + cache; Windows cachePath fallbacks
 ]

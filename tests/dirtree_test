@@ -92,8 +92,7 @@
 set -uo pipefail
 
 export DIRTREE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-export TEST_SCRIPT_DIR="$DIRTREE_ROOT/test"
-export DIRTREE_MUTE_PERSISTENCE_REASON=1
+export TEST_SCRIPT_DIR="$DIRTREE_ROOT/tests"
 
 export DIRTREE_BIN="${DIRTREE_BIN:-$DIRTREE_ROOT/zig-out/bin/dirtree}"
 
@@ -1199,29 +1198,26 @@ Usage: dirtree [OPTIONS] [PATH]
 Options:
   -h, --help         Show this help message
   -a, --about        Show detailed description
-  -d, --depth N      Set maximum depth (default: 4)
-  -t, --temp         Apply changes for this run only (not saved)
-  --persist, --save  Save accompanying settings (overrides non-TTY and DIRTREE_TEMP)
+  -d, --depth N      Set maximum depth (default: 4). Also accepts --depth=N.
   -p, --path PATH    Render PATH even if it looks like a flag or subcommand
   --simple           Output a simple, LLM-friendly stateful tree
   --decorated        Force decorated output (even when piped)
   --no-icons         Disable icons (simple mode + decorated header)
-  --no-color/--color Enable/disable ANSI colors (presentation setting)
+  --no-color/--color Enable/disable ANSI colors
   --no-orphan-warning Suppress the orphaned-notes warning
   --no-notes/--show-notes Hide or show inline notes (DIRTREE_HIDE_NOTES=1 to hide by default)
   --notes MODE       Note layout: aligned (default) or inline
   --notes-leader     Draw dim leader dots from names to aligned notes
-  --no-hyperlinks/--hyperlinks Enable/disable OSC8 hyperlinks (presentation setting)
-  --default X        Persist default state: opened|closed
+  --no-hyperlinks/--hyperlinks Enable/disable OSC8 hyperlinks
+  --default X        opened|closed
   -o, --open DIR...  Open one or more subdirs (repeat flag to add more)
   -c, --close DIR... Close one or more subdirs (repeat flag to add more)
-  --show PATH...     Force show relative paths; wrap regexes as /pattern/ or !/pattern/
-  --hide PATH...     Hide relative paths; wrap regexes as /pattern/ or !/pattern/ (repeatable) (keep only some paths? use --only)
+  -s, --show PATH... Force show relative paths; wrap regexes as /pattern/ or !/pattern/
+  -H, --hide PATH... Hide relative paths; wrap regexes as /pattern/ or !/pattern/ (repeatable) (keep only some paths? use --only)
   --sort MODE        Sorting mode: modified|alpha (default: modified)
   --asc              Sort ascending
   --desc             Sort descending (default)
   --show-hidden      Temporarily display paths hidden via config
-  --rewrite-settings Rewrite state file using current settings
   --config           Show computed effective configuration
   --test             Run associated tests
   --lang CODE        Set display language (e.g. en, de, fr, ja)
@@ -1240,14 +1236,21 @@ Options:
 Use /pattern/ or !/pattern/ with --open/--close/--show/--hide to add regex rules; other arguments are treated as literals.
 Paths supplied to --show/--hide must be relative (no leading '/').
 
-Behavior: Presentation settings persist when stdout is a terminal and are run-only otherwise; --open/--close/--show/--hide persist by default. Color defaults on for terminal output and off otherwise. Explicit --temp or --persist/--save overrides persistence.
-Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note.
+Behavior: Options apply only to this run. To save a setting in this directory, use one of these commands:
+  dirtree open PATH... (o)
+  dirtree close PATH... (c)
+  dirtree show PATH... (s)
+  dirtree hide PATH... (h)
+  dirtree depth N | depth=N
+  dirtree color on|off
+  dirtree default opened|closed
+  dirtree rewrite-settings
 
 Examples:
   dirtree                       # Show tree of current directory
   dirtree -d 3                  # Set depth to 3 levels
   dirtree --sort alpha --asc    # Sorted alphabetically ascending
-  dirtree --close vendor        # Collapse a directory (persisted)
+  dirtree close vendor          # Collapse a directory (persisted)
   dirtree --hide '/\.log$/'     # Hide files matching a regex
   dirtree --only src            # Focus on one subtree, hide siblings
   dirtree --tiefe 2             # Localized switch names also work
@@ -1354,7 +1357,7 @@ test_persist_default_via_default_only() {
 	target="$workspace/default-state"
 	mkdir -p "$target"
 	state_file="$target/.dirtree-state"
-	if ! run_quiet "$DIRTREE_BIN" --default closed "$target"; then
+	if ! (cd "$target" && run_quiet "$DIRTREE_BIN" default closed); then
 		echo "dirtree --default closed failed" >&2
 		return 1
 	fi
@@ -1374,7 +1377,7 @@ test_persist_default_array_via_multiple_tokens() {
 	target="$workspace/default-array"
 	mkdir -p "$target"
 	state_file="$target/.dirtree-state"
-	if ! run_quiet "$DIRTREE_BIN" --default opened "$target"; then
+	if ! (cd "$target" && run_quiet "$DIRTREE_BIN" default opened); then
 		echo "dirtree --default opened failed" >&2
 		return 1
 	fi
@@ -1390,7 +1393,7 @@ test_depth_flag_persists_and_applies() {
 	target="$workspace/depth-persist"
 	mkdir -p "$target/sub/deep"
 	state_file="$target/.dirtree-state"
-	if ! run_quiet "$DIRTREE_BIN" -d 1 --persist "$target"; then
+	if ! (cd "$target" && run_quiet "$DIRTREE_BIN" depth 1); then
 		echo "dirtree -d 1 failed" >&2
 		return 1
 	fi
@@ -1510,7 +1513,7 @@ test_sort_flags_persist_and_apply() {
 	target="$workspace/sort-persist"
 	mkdir -p "$target/zzz" "$target/aaa"
 	state_file="$target/.dirtree-state"
-	if ! run_quiet "$DIRTREE_BIN" --sort alpha --asc --persist "$target"; then
+	if ! (printf 'ver=1.2\nsort=alpha\nsort_direction=asc\n' > "$state_file" && cd "$target" && run_quiet "$DIRTREE_BIN" rewrite-settings); then
 		echo "dirtree --sort alpha --asc failed" >&2
 		return 1
 	fi
@@ -1562,10 +1565,9 @@ STATE
 		echo "inherit close run failed with rc=$rc" >&2
 		return 1
 	fi
-	if [[ -n "$stderr_pb" ]]; then
-		echo "Unexpected stderr for inherit close run" >&2
-		return 1
-	fi
+	local inherited
+	decode_printable inherited "$stderr_pb"
+	[[ "$inherited" == *"$root/.dirtree-state: close="* ]] || return 1
 	actual_pb="$stdout_pb"
 	printf -v expected_plain ' %s/\n└──  .git/*\n' "$child"
 	encode_printable expected_pb "$expected_plain"
@@ -1601,7 +1603,7 @@ test_close_glob_applies_to_nested_matches() {
 	touch -t 202401010101 "$target/packages/pkg2"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --close '/node_modules$/'
+		run_quiet "$DIRTREE_BIN" close '/node_modules$/'
 	)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc "$target"; then
 		echo "capture helper failed for close glob listing" >&2
@@ -1735,7 +1737,7 @@ test_decorated_mode_honors_default_closed() {
 	mkdir -p "$target/src/nested"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed
+		run_quiet "$DIRTREE_BIN" default closed
 	)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --decorated --no-icons --no-color --no-hyperlinks "$target"; then
 		echo "capture helper failed for decorated default" >&2
@@ -1762,8 +1764,8 @@ test_decorated_mode_honors_explicit_open_over_default() {
 	mkdir -p "$target/parent/child/grand"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed && \
-		run_quiet "$DIRTREE_BIN" --open parent
+		run_quiet "$DIRTREE_BIN" default closed && \
+		run_quiet "$DIRTREE_BIN" open parent
 	)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --decorated --no-icons --no-color --no-hyperlinks "$target"; then
 		echo "capture helper failed for decorated explicit open" >&2
@@ -1844,7 +1846,7 @@ test_decorated_mode_collapses_explicitly_closed_git() {
 	mkdir -p "$target/src" "$target/.git/objects"
 	touch -t 202402010101 "$target/src"
 	touch -t 202301010101 "$target/.git"
-	run_quiet "$DIRTREE_BIN" --close .git "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" close .git)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --decorated "$target"; then
 		echo "capture helper failed for decorated --close .git run" >&2
 		return 1
@@ -1985,7 +1987,7 @@ test_decorated_output_reports_hidden_counts() {
 	workspace=$(new_tmpdir)
 	target="$workspace/decor-hidden-count"
 	mkdir -p "$target/src" "$target/docs"
-	run_quiet "$DIRTREE_BIN" --hide src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide src)
 	state_file="$target/.dirtree-state"
 	touch -t 202402010101 "$target/docs"
 	touch -t 202201010101 "$state_file"
@@ -2020,7 +2022,7 @@ test_show_hidden_suppresses_hidden_count() {
 	workspace=$(new_tmpdir)
 	target="$workspace/decor-show-hidden"
 	mkdir -p "$target/src" "$target/docs"
-	run_quiet "$DIRTREE_BIN" --hide src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide src)
 	state_file="$target/.dirtree-state"
 	touch -t 202402010101 "$target/docs"
 	touch -t 202401010101 "$target/src"
@@ -2052,8 +2054,8 @@ test_show_literal_overrides_hide_regex() {
 	workspace=$(new_tmpdir)
 	target="$workspace/show-literal"
 	mkdir -p "$target/src" "$target/docs"
-	run_quiet "$DIRTREE_BIN" --hide '/^src/' "$target"
-	run_quiet "$DIRTREE_BIN" --show src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/^src/')
+	(cd "$target" && run_quiet "$DIRTREE_BIN" show src)
 	touch -t 202402010101 "$target/src"
 	touch -t 202401010101 "$target/docs"
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 1 "$target"; then
@@ -2079,8 +2081,8 @@ test_hide_literal_beats_show_regex() {
 	workspace=$(new_tmpdir)
 	target="$workspace/hide-priority"
 	mkdir -p "$target/src" "$target/docs"
-	run_quiet "$DIRTREE_BIN" --show '/^src/' "$target"
-	run_quiet "$DIRTREE_BIN" --hide src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" show '/^src/')
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide src)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 1 "$target"; then
 		echo "capture helper failed for --simple hide literal" >&2
 		return 1
@@ -2101,7 +2103,7 @@ test_show_slash_regex_persists() {
 	target="$workspace/show-regex"
 	mkdir -p "$target/docs"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --show '/^docs/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" show '/^docs/')
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\nshow=[\n\t/^docs/\n]\n'
 	encode_printable expected_pb "$expected_plain"
@@ -2159,8 +2161,8 @@ test_open_but_hidden_directory_stays_collapsed() {
 	workspace=$(new_tmpdir)
 	target="$workspace/open-hidden"
 	mkdir -p "$target/src/nested"
-	run_quiet "$DIRTREE_BIN" --open src "$target"
-	run_quiet "$DIRTREE_BIN" --hide src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open src)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide src)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$target"; then
 		echo "capture helper failed for open hidden run" >&2
 		return 1
@@ -2184,7 +2186,7 @@ test_decorated_closing_git_does_not_tag_gitignore() {
 	touch -t 202403010101 "$target/.git"
 	touch -t 202402010101 "$target/docs"
 	touch -t 202401010101 "$target/.gitignore"
-	run_quiet "$DIRTREE_BIN" --close .git "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" close .git)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --decorated --no-icons --no-color --no-hyperlinks -d 1 "$target"; then
 		echo "capture helper failed for decorated git-ignore run" >&2
 		return 1
@@ -2380,8 +2382,8 @@ test_open_parent_does_not_expand_grandchildren_by_default() {
 	workspace=$(new_tmpdir)
 	target="$workspace/open-parent"
 	mkdir -p "$target/parent/child/grand"
-	run_quiet "$DIRTREE_BIN" --default closed "$target"
-	run_quiet "$DIRTREE_BIN" --open parent "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default closed)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open parent)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 3 "$target"; then
 		echo "capture helper failed for open parent listing" >&2
 		return 1
@@ -2415,7 +2417,9 @@ test_git_modified_file_bypasses_hide() {
 		printf 'ver=1.2\nhide=[\n\ttracked.txt\n]\n' > .dirtree-state && \
 		echo changed > tracked.txt
 	)
-	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 1 --persist "$repo"; then
+	(cd "$repo" && run_quiet "$DIRTREE_BIN" depth 1) || return 1
+	# Git's index refresh can update .git's mtime during the listing.
+	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple --sort alpha --asc -d 1 "$repo"; then
 		echo "capture helper failed for git modified run" >&2
 		return 1
 	fi
@@ -2437,7 +2441,8 @@ test_git_untracked_file_opens_hidden_parents() {
 	init_git_repo "$repo"
 	printf 'ver=1.2\nhide=[\n\thidden\n\t/.git\n]\nclose=[\n\thidden\n]\n' > "$repo/.dirtree-state"
 	touch "$repo/hidden/new.txt"
-	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 --persist "$repo"; then
+	(cd "$repo" && run_quiet "$DIRTREE_BIN" depth 2) || return 1
+	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$repo"; then
 		echo "capture helper failed for git untracked run" >&2
 		return 1
 	fi
@@ -2479,13 +2484,13 @@ test_state_persists_using_ini_ma_arrays() {
 	target="$workspace/state-ini"
 	mkdir -p "$target/src" "$target/lib" "$target/docs"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --default closed "$target"
-	run_quiet "$DIRTREE_BIN" --open src "$target"
-	run_quiet "$DIRTREE_BIN" --open lib "$target"
-	run_quiet "$DIRTREE_BIN" --close docs "$target"
-	run_quiet "$DIRTREE_BIN" --show README.md "$target"
-	run_quiet "$DIRTREE_BIN" --hide '/^build/' "$target"
-	run_quiet "$DIRTREE_BIN" --hide '/\.log$/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default closed)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open src)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open lib)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" close docs)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" show README.md)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/^build/')
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/\.log$/')
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=closed\n\nopen=[\n\tlib\n\tsrc\n]\n\nclose=[\n\tdocs\n]\n\nshow=[\n\tREADME.md\n]\n\nhide=[\n\t/\\.log$/\n\t/^build/\n]\n'
 	encode_printable expected_pb "$expected_plain"
@@ -2509,7 +2514,7 @@ show_regex=^docs/.*/index$
 hide=temp
 hide_regex=\.log$
 STATE
-	run_quiet "$DIRTREE_BIN" --persist "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" rewrite-settings)
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=opened\n\nopen=[\n\t/^docs/\n\tlib\n\tsrc\n]\n\nclose=[\n\t/temp$/\n\tlogs\n]\n\nshow=[\n\tREADME.md\n\tdocs/**/index\n\tdocs/index.md\n]\n\nhide=[\n\t/\\.log$/\n\ttemp\n]\n'
 	encode_printable expected_pb "$expected_plain"
@@ -2566,8 +2571,8 @@ test_simple_default_opened_then_close_src() {
 	mkdir -p "$target/src/nested" "$target/docs/guide"
 	touch -t 202402010101 "$target/src"
 	touch -t 202401010101 "$target/docs"
-	run_quiet "$DIRTREE_BIN" --simple --default opened "$target"
-	run_quiet "$DIRTREE_BIN" --simple --close src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default opened)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" close src)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$target"; then
 		echo "capture helper failed after closing src" >&2
 		return 1
@@ -2593,9 +2598,9 @@ test_simple_reopen_src_shows_contents() {
 	mkdir -p "$target/src/nested" "$target/docs/guide"
 	touch -t 202402010101 "$target/src"
 	touch -t 202401010101 "$target/docs"
-	run_quiet "$DIRTREE_BIN" --simple --default opened "$target"
-	run_quiet "$DIRTREE_BIN" --simple --close src "$target"
-	run_quiet "$DIRTREE_BIN" --simple --open src "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default opened)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" close src)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open src)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$target"; then
 		echo "capture helper failed after reopening src" >&2
 		return 1
@@ -2621,8 +2626,8 @@ test_simple_set_default_closed_and_open_docs() {
 	mkdir -p "$target/src/nested" "$target/docs/guide"
 	touch -t 202402010101 "$target/docs"
 	touch -t 202401010101 "$target/src"
-	run_quiet "$DIRTREE_BIN" --simple --default closed "$target"
-	run_quiet "$DIRTREE_BIN" --simple --open docs "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default closed)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" open docs)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$target"; then
 		echo "capture helper failed after opening docs" >&2
 		return 1
@@ -2662,7 +2667,7 @@ test_rewrite_settings_rewrites_state_with_format_updates() {
 	state_file="$target/.dirtree-state"
 	mkdir -p "$target"
 	printf 'ver=1.2\ndefault=closed\n' > "$state_file"
-	run_quiet "$DIRTREE_BIN" --rewrite-settings "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" rewrite-settings)
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=closed\n'
 	encode_printable expected_pb "$expected_plain"
@@ -2703,7 +2708,7 @@ test_simple_closed_marker_variants() {
 	mkdir -p "$target/full/nested" "$target/empty"
 	touch -t 202402010101 "$target/full"
 	touch -t 202401010101 "$target/empty"
-	run_quiet "$DIRTREE_BIN" --simple --default closed "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" default closed)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc --simple -d 2 "$target"; then
 		echo "capture helper failed for simple closed markers" >&2
 		return 1
@@ -2888,8 +2893,8 @@ test_open_regex_persists_in_state() {
 	state_file="$target/.dirtree-state"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed && \
-		run_quiet "$DIRTREE_BIN" --open '/^src/'
+		run_quiet "$DIRTREE_BIN" default closed && \
+		run_quiet "$DIRTREE_BIN" open '/^src/'
 	)
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=closed\n\nopen=[\n\t/^src/\n]\n'
@@ -2905,8 +2910,8 @@ test_open_slash_regex_persists_in_state() {
 	state_file="$target/.dirtree-state"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed && \
-		run_quiet "$DIRTREE_BIN" --open '/^docs/'
+		run_quiet "$DIRTREE_BIN" default closed && \
+		run_quiet "$DIRTREE_BIN" open '/^docs/'
 	)
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=closed\n\nopen=[\n\t/^docs/\n]\n'
@@ -2921,9 +2926,9 @@ test_literal_close_beats_regex_open() {
 	mkdir -p "$target/src/nested"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed && \
-		run_quiet "$DIRTREE_BIN" --open '/^src/' && \
-		run_quiet "$DIRTREE_BIN" --close src
+		run_quiet "$DIRTREE_BIN" default closed && \
+		run_quiet "$DIRTREE_BIN" open '/^src/' && \
+		run_quiet "$DIRTREE_BIN" close src
 	)
 	local stdout_pb="" stderr_pb="" rc=0
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc "$target"; then
@@ -2952,8 +2957,8 @@ test_close_slash_regex_persists_in_state() {
 	state_file="$target/.dirtree-state"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --default closed && \
-		run_quiet "$DIRTREE_BIN" --close '/^src/'
+		run_quiet "$DIRTREE_BIN" default closed && \
+		run_quiet "$DIRTREE_BIN" close '/^src/'
 	)
 	encode_file_printable actual_pb "$state_file"
 	expected_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\ndefault=closed\n\nclose=[\n\t/^src/\n]\n'
@@ -3019,7 +3024,7 @@ test_hide_literal_suppresses_node() {
 	workspace=$(new_tmpdir)
 	target="$workspace/hide-literal"
 	mkdir -p "$target/src" "$target/tests"
-	run_quiet "$DIRTREE_BIN" --hide tests "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide tests)
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc "$target"; then
 		echo "capture helper failed for hide literal" >&2
 		return 1
@@ -3039,7 +3044,7 @@ test_hide_regex_suppresses_matches() {
 	workspace=$(new_tmpdir)
 	target="$workspace/hide-regex"
 	mkdir -p "$target/src" "$target/tests"
-	run_quiet "$DIRTREE_BIN" --hide '/^src/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/^src/')
 	if ! capture_dirtree_printable stdout_pb stderr_pb rc "$target"; then
 		echo "capture helper failed for hide regex" >&2
 		return 1
@@ -3063,7 +3068,7 @@ test_hide_slash_regex_persists_and_hides() {
 	touch -t 202401010101 "$target/src/file.txt"
 	touch -t 202301010101 "$target/src/shortcut.lnk"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --hide '/\\.lnk$/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/\\.lnk$/')
 	encode_file_printable actual_state_pb "$state_file"
 	expected_state_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\nhide=[\n\t/\\\\.lnk$/\n]\n'
 	encode_printable expected_state_pb "$expected_state_plain"
@@ -3111,7 +3116,7 @@ test_hide_negated_regex_persists_and_hides() {
 	mkdir -p "$target"
 	touch "$target/keep.exe" "$target/skip.txt"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --hide '!/\\.exe$/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '!/\\.exe$/')
 	encode_file_printable actual_state_pb "$state_file"
 	expected_state_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\nhide=[\n\t!/\\\\.exe$/\n]\n'
 	encode_printable expected_state_pb "$expected_state_plain"
@@ -3142,7 +3147,7 @@ test_reprefix_open_treats_argument_as_literal() {
 	printf 'ver=1.2\ndefault=closed\n' > "$target/.dirtree-state"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --open 're:^src'
+		run_quiet "$DIRTREE_BIN" open 're:^src'
 	)
 	touch -t 199001010101 "$target/src"
 	touch -t 200001010101 "$target/re:^src"
@@ -3181,7 +3186,7 @@ test_reprefix_hide_treats_argument_as_literal() {
 	printf 'ver=1.2\ndefault=opened\n' > "$target/.dirtree-state"
 	(
 		cd "$target" && \
-		run_quiet "$DIRTREE_BIN" --hide 're:^src'
+		run_quiet "$DIRTREE_BIN" hide 're:^src'
 	)
 	state_file="$target/.dirtree-state"
 	encode_file_printable actual_state_pb "$state_file"
@@ -3212,7 +3217,7 @@ test_hide_literal_with_dot_stays_literal() {
 	mkdir -p "$target/src"
 	touch "$target/src/config.json" "$target/src/configXjson"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --hide src/config.json "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide src/config.json)
 	encode_file_printable actual_state_pb "$state_file"
 	expected_state_plain=$'# Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree\nver=1.2\nhide=[\n\tsrc/config.json\n]\n'
 	encode_printable expected_state_pb "$expected_state_plain"
@@ -3240,8 +3245,8 @@ test_show_hidden_reveals_hidden_entries_without_persisting() {
 	target="$workspace/show-hidden"
 	mkdir -p "$target/tests" "$target/src"
 	state_file="$target/.dirtree-state"
-	run_quiet "$DIRTREE_BIN" --hide tests "$target"
-	run_quiet "$DIRTREE_BIN" --hide '/^src/' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide tests)
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '/^src/')
 	touch -t 199001010101 "$target/tests"
 	touch -t 200001010101 "$target/src"
 	local stdout_pb="" stderr_pb="" rc=0
@@ -3590,7 +3595,7 @@ test_hide_glob_stores_bare_pattern() {
 	target="$workspace/glob-bare"
 	mkdir -p "$target"
 	touch "$target/debug.log" "$target/app.log" "$target/readme.txt"
-	run_quiet "$DIRTREE_BIN" --hide '*.log' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '*.log')
 	state_file="$target/.dirtree-state"
 	encode_file_printable actual_state_pb "$state_file"
 	# Glob should be stored bare (not as /regex/)
@@ -3605,7 +3610,7 @@ test_hide_glob_hides_matching_files() {
 	target="$workspace/glob-hide"
 	mkdir -p "$target"
 	touch "$target/debug.log" "$target/app.log" "$target/readme.txt"
-	run_quiet "$DIRTREE_BIN" --hide '*.log' "$target"
+	(cd "$target" && run_quiet "$DIRTREE_BIN" hide '*.log')
 	capture "$DIRTREE_BIN" --simple --no-icons "$target"
 	if [[ "$rc" -ne 0 ]]; then
 		echo "hide glob listing failed with rc=$rc" >&2
@@ -3708,7 +3713,7 @@ test_max_lines_persists_to_state() {
 	target="$workspace/max-lines-persist"
 	mkdir -p "$target/sub"
 	state_file="$target/.dirtree-state"
-	if ! run_quiet "$DIRTREE_BIN" --max-lines 100 --persist "$target"; then
+	if ! (printf 'ver=1.2\nmax_lines=100\n' > "$state_file" && cd "$target" && run_quiet "$DIRTREE_BIN" rewrite-settings); then
 		echo "dirtree --max-lines 100 failed" >&2
 		return 1
 	fi
@@ -4116,7 +4121,7 @@ test_html_escapes_entry_names() {
 test_html_hidden_stays_hidden() {
 	local workspace out=""
 	workspace=$(new_tmpdir); touch "$workspace/keep.txt" "$workspace/secret.log"
-	(cd "$workspace" && "$DIRTREE_BIN" --hide 'secret*' >/dev/null 2>&1)
+	(cd "$workspace" && "$DIRTREE_BIN" hide 'secret*' >/dev/null 2>&1) || return 1
 	out=$("$DIRTREE_BIN" --html - "$workspace" 2>/dev/null)
 	[[ "$out" == *"keep.txt"* ]] || { echo "visible entry missing" >&2; return 1; }
 	if [[ "$out" == *"secret.log"* ]]; then echo "hide-rule entry leaked into HTML view" >&2; return 1; fi
@@ -4125,7 +4130,7 @@ test_html_hidden_stays_hidden() {
 test_html_closed_dir_collapsible() {
 	local workspace out=""
 	workspace=$(new_tmpdir); mkdir -p "$workspace/sub"; touch "$workspace/sub/inner.txt"
-	(cd "$workspace" && "$DIRTREE_BIN" --close sub >/dev/null 2>&1)
+	(cd "$workspace" && "$DIRTREE_BIN" close sub >/dev/null 2>&1) || return 1
 	out=$("$DIRTREE_BIN" --html - "$workspace" 2>/dev/null)
 	# Closed dir -> collapsed <details> (not open) but child still present/expandable.
 	[[ "$out" == *"inner.txt"* ]] || { echo "closed dir should still contain its child in HTML" >&2; return 1; }
@@ -4648,11 +4653,11 @@ test_no_color_then_color_restores() {
 	# Regression: --no-color persists color=false; there must be a --color flag
 	# to restore it (one-way door otherwise).
 	local workspace target; workspace=$(new_tmpdir); target="$workspace/colorpref"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --no-color --persist "$target" >/dev/null 2>&1
+	(cd "$target" && "$DIRTREE_BIN" color off) >/dev/null 2>&1
 	if ! grep -q '^color=false' "$target/.dirtree-state" 2>/dev/null; then
 		echo "--no-color should persist color=false" >&2; cat "$target/.dirtree-state" 2>/dev/null >&2; return 1
 	fi
-	"$DIRTREE_BIN" --color --persist "$target" >/dev/null 2>&1
+	(cd "$target" && "$DIRTREE_BIN" color on) >/dev/null 2>&1
 	if grep -q '^color=false' "$target/.dirtree-state" 2>/dev/null; then
 		echo "--color should overwrite color=false" >&2; return 1
 	fi
@@ -4662,41 +4667,14 @@ test_no_color_then_color_restores() {
 }
 
 test_no_hyperlinks_then_hyperlinks_restores() {
-	local workspace target; workspace=$(new_tmpdir); target="$workspace/hlpref"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --no-hyperlinks --persist "$target" >/dev/null 2>&1
-	if ! grep -q '^hyperlink=false' "$target/.dirtree-state" 2>/dev/null; then
-		echo "--no-hyperlinks should persist hyperlink=false" >&2; cat "$target/.dirtree-state" 2>/dev/null >&2; return 1
-	fi
-	"$DIRTREE_BIN" --hyperlinks --persist "$target" >/dev/null 2>&1
-	if ! grep -q '^hyperlink=true' "$target/.dirtree-state" 2>/dev/null; then
-		echo "--hyperlinks should persist hyperlink=true" >&2; cat "$target/.dirtree-state" 2>/dev/null >&2; return 1
-	fi
-}
-
-
-test_temp_applies_without_persisting() {
-	# --temp / -t / --temporary / DIRTREE_TEMP apply persisting flags for this run
-	# only and must NOT write state. Output still renders.
-	local workspace target out rc inv
-	for inv in "--temp" "-t" "--temporary"; do
-		workspace=$(new_tmpdir); target="$workspace/temp_$RANDOM"; mkdir -p "$target/sub"
-		out=$("$DIRTREE_BIN" --no-color $inv "$target" 2>/dev/null); rc=$?
-		if [ $rc -ne 0 ]; then echo "$inv should be valid (rc=$rc)" >&2; return 1; fi
-		if [ -z "$out" ]; then echo "$inv should still render output" >&2; return 1; fi
-		if [ -f "$target/.dirtree-state" ]; then
-			echo "$inv must not persist .dirtree-state" >&2; cat "$target/.dirtree-state" >&2; return 1
-		fi
-	done
-	# Env var form.
-	workspace=$(new_tmpdir); target="$workspace/tempenv"; mkdir -p "$target/sub"
-	DIRTREE_TEMP=1 "$DIRTREE_BIN" --no-color "$target" >/dev/null 2>&1
-	if [ -f "$target/.dirtree-state" ]; then
-		echo "DIRTREE_TEMP=1 must not persist .dirtree-state" >&2; return 1
-	fi
-	# Control: an explicit persistent policy does persist.
-	workspace=$(new_tmpdir); target="$workspace/ctrl"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --no-color --persist "$target" >/dev/null 2>&1
-	if [ ! -f "$target/.dirtree-state" ]; then echo "--no-color --persist should write state (control)" >&2; return 1; fi
+	local fixture output
+	fixture=$(new_tmpdir) || return 1
+	touch "$fixture/file"
+	printf 'ver=1.2\nhyperlink=true\n' > "$fixture/.dirtree-state"
+	output=$("$DIRTREE_BIN" --decorated --no-hyperlinks "$fixture" 2>/dev/null) || return 1
+	[[ "$output" != *$'\e]8;'* ]] || return 1
+	output=$("$DIRTREE_BIN" --decorated --no-hyperlinks --hyperlinks "$fixture" 2>/dev/null) || return 1
+	[[ "$output" == *$'\e]8;'* ]] && rg -qx 'hyperlink=true' "$fixture/.dirtree-state"
 }
 
 test_non_tty_settings_are_temporary_by_default() {
@@ -4712,77 +4690,7 @@ test_non_tty_settings_are_temporary_by_default() {
 	fi
 }
 
-test_persist_save_and_temp_precedence() {
-	# Explicit CLI policy beats DIRTREE_TEMP and the actual TTY default. Opposing
-	# CLI policy flags resolve left-to-right, so the last one wins.
-	local workspace target
 
-	workspace=$(new_tmpdir); target="$workspace/persist"; mkdir -p "$target/sub"
-	DIRTREE_TEMP=1 "$DIRTREE_BIN" --depth 1 --persist "$target" >/dev/null 2>&1
-	if ! grep -q '^depth=1$' "$target/.dirtree-state" 2>/dev/null; then
-		echo "--persist must override DIRTREE_TEMP=1" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/save"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --depth 2 --save "$target" >/dev/null 2>&1
-	if ! grep -q '^depth=2$' "$target/.dirtree-state" 2>/dev/null; then
-		echo "--save must alias --persist" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/last-temp"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --depth 1 --persist --temp "$target" >/dev/null 2>&1
-	if [[ -e "$target/.dirtree-state" ]]; then
-		echo "later --temp must override earlier --persist" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/last-persist"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --depth 1 --temp --persist "$target" >/dev/null 2>&1
-	if ! grep -q '^depth=1$' "$target/.dirtree-state" 2>/dev/null; then
-		echo "later --persist must override earlier --temp" >&2
-		return 1
-	fi
-}
-
-test_semantic_view_mutations_persist_unless_temp() {
-	# show/hide/open/close edit shared semantic view state, so they persist under
-	# automatic non-TTY policy. An explicit temporary policy still wins.
-	local workspace target
-	workspace=$(new_tmpdir); target="$workspace/semantic"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --hide hidden.tmp --show visible.tmp --open sub --close vendor "$target" >/dev/null 2>&1
-	if [[ ! -e "$target/.dirtree-state" ]]; then
-		echo "semantic view mutations must persist even with non-TTY stdout" >&2
-		return 1
-	fi
-	for expected in $'\thidden.tmp' $'\tvisible.tmp' $'\tsub' $'\tvendor'; do
-		if ! grep -Fq "$expected" "$target/.dirtree-state"; then
-			echo "semantic state missing expected entry: $expected" >&2
-			cat "$target/.dirtree-state" >&2
-			return 1
-		fi
-	done
-
-	workspace=$(new_tmpdir); target="$workspace/semantic-temp"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --hide hidden.tmp --temp "$target" >/dev/null 2>&1
-	if [[ -e "$target/.dirtree-state" ]]; then
-		echo "explicit --temp must make semantic view mutations one-shot" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/semantic-mixed"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --hide hidden.tmp --depth 1 "$target" >/dev/null 2>&1
-	if ! grep -Fq $'\thidden.tmp' "$target/.dirtree-state" 2>/dev/null; then
-		echo "mixed automatic policy must persist its semantic mutation" >&2
-		return 1
-	fi
-	if grep -q '^depth=' "$target/.dirtree-state"; then
-		echo "semantic mutation must not drag non-TTY presentation settings into state" >&2
-		cat "$target/.dirtree-state" >&2
-		return 1
-	fi
-}
 
 test_color_flag_forces_color_when_piped_without_persisting() {
 	# Non-TTY output defaults color off, but an explicit --color is stronger than
@@ -4801,81 +4709,22 @@ test_color_flag_forces_color_when_piped_without_persisting() {
 	fi
 }
 
-test_implicit_persistence_reason_and_mute() {
-	local workspace target stderr_text expected
-
-	workspace=$(new_tmpdir); target="$workspace/reason-non-tty"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" --depth 1 "$target" 2>&1 >/dev/null)
-	expected="Note: --depth: not persisted because stdout is not a terminal; use --persist/--save to override. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note."
-	if [[ "$stderr_text" != "$expected" ]]; then
-		echo "implicit non-TTY persistence note lacks exact provenance: $stderr_text" >&2
-		return 1
-	fi
-	if [[ "$stderr_text" == *$'\x1b['* ]]; then
-		echo "non-TTY persistence note must not contain ANSI styling" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-semantic"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" --hide hidden.tmp "$target" 2>&1 >/dev/null)
-	expected="Note: --hide: persisted because shared project view edits are saved by default; use --temp to make this run-only. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note."
-	if [[ "$stderr_text" != "$expected" ]]; then
-		echo "semantic persistence note lacks exact provenance: $stderr_text" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-mixed"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" --hide hidden.tmp --depth 1 "$target" 2>&1 >/dev/null)
-	expected=$'Note: --hide: persisted because shared project view edits are saved by default; use --temp to make this run-only. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note.\nNote: --depth: not persisted because stdout is not a terminal; use --persist/--save to override. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note.'
-	if [[ "$stderr_text" != "$expected" ]]; then
-		echo "mixed persistence note must explain each category independently: $stderr_text" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-env"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_TEMP=1 DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" --depth 1 "$target" 2>&1 >/dev/null)
-	expected="Note: --depth: not persisted because DIRTREE_TEMP=1; use --persist/--save to override. Set DIRTREE_MUTE_PERSISTENCE_REASON=1 to mute this note."
-	if [[ "$stderr_text" != "$expected" ]]; then
-		echo "DIRTREE_TEMP persistence note lacks exact provenance: $stderr_text" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-muted"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=1 "$DIRTREE_BIN" --depth 1 "$target" 2>&1 >/dev/null)
-	if [[ -n "$stderr_text" ]]; then
-		echo "DIRTREE_MUTE_PERSISTENCE_REASON=1 must suppress the note: $stderr_text" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-explicit"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" --depth 1 --persist "$target" 2>&1 >/dev/null)
-	if [[ -n "$stderr_text" ]]; then
-		echo "explicit persistence policy should not emit a provenance note: $stderr_text" >&2
-		return 1
-	fi
-
-	workspace=$(new_tmpdir); target="$workspace/reason-plain"; mkdir -p "$target/sub"
-	stderr_text=$(DIRTREE_MUTE_PERSISTENCE_REASON=0 "$DIRTREE_BIN" "$target" 2>&1 >/dev/null)
-	if [[ -n "$stderr_text" ]]; then
-		echo "plain dirtree invocation must not emit a persistence note: $stderr_text" >&2
-		return 1
-	fi
+test_plain_listing_silent() {
+	local target
+	target=$(new_tmpdir)
+	local stderr_text
+	stderr_text=$("$DIRTREE_BIN" --simple "$target" 2>&1 >/dev/null) || return 1
+	[[ -z "$stderr_text" ]]
 }
 
 test_localized_color_hyperlink_affirmative() {
-	# Localized affirmative aliases (work globally via the merged alias map):
-	# de --farbe restores color, de --verknuepfungen restores hyperlinks.
-	local t; t=$(mktemp -d)/clr; mkdir -p "$t/sub"
-	"$DIRTREE_BIN" --no-color --persist "$t" >/dev/null 2>&1
-	"$DIRTREE_BIN" --farbe --persist "$t" >/dev/null 2>&1
-	if ! grep -q '^color=true' "$t/.dirtree-state" 2>/dev/null; then
-		echo "de --farbe should restore color=true" >&2; cat "$t/.dirtree-state" 2>/dev/null >&2; return 1
-	fi
-	"$DIRTREE_BIN" --no-hyperlinks --persist "$t" >/dev/null 2>&1
-	"$DIRTREE_BIN" --verknuepfungen --persist "$t" >/dev/null 2>&1
-	if ! grep -q '^hyperlink=true' "$t/.dirtree-state" 2>/dev/null; then
-		echo "de --verknuepfungen should restore hyperlink=true" >&2; cat "$t/.dirtree-state" 2>/dev/null >&2; return 1
-	fi
+	local fixture output
+	fixture=$(new_tmpdir) || return 1
+	touch "$fixture/file"
+	output=$("$DIRTREE_BIN" --farbe "$fixture" 2>/dev/null) || return 1
+	[[ "$output" == *$'\e['* ]] || return 1
+	output=$("$DIRTREE_BIN" --decorated --verknuepfungen "$fixture" 2>/dev/null) || return 1
+	[[ "$output" == *$'\e]8;'* && ! -e "$fixture/.dirtree-state" ]]
 }
 
 test_attached_short_flag_args() {
@@ -4887,7 +4736,7 @@ test_attached_short_flag_args() {
 	out2=$("$DIRTREE_BIN" --no-color -d 2 "$t1" 2>/dev/null)
 	if [ "$out1" != "$out2" ] || [ -z "$out1" ]; then echo "-d2 should equal -d 2" >&2; return 1; fi
 	local t2="$ws/a2"; mkdir -p "$t2/x/y/z"
-	"$DIRTREE_BIN" --no-color -td2 "$t2" >/dev/null 2>&1
+	if "$DIRTREE_BIN" --no-color -td2 "$t2" >/dev/null 2>&1; then return 1; fi
 	if [ -f "$t2/.dirtree-state" ]; then echo "-td2 must not persist" >&2; return 1; fi
 	local t3="$ws/a3"; mkdir -p "$t3/sub"
 	out1=$("$DIRTREE_BIN" --no-color "-p$t3" 2>/dev/null); rc=$?
@@ -4905,26 +4754,26 @@ test_cluster_expansion_respects_end_of_options() {
 }
 
 test_short_flag_clustering() {
-	# getopt-style clustering of no-arg single-letter flags: -ta == -t -a.
+	# getopt-style clustering of no-arg single-letter flags: -ah == -a -h.
 	local out rc
-	out=$("$DIRTREE_BIN" -ta 2>/dev/null); rc=$?
-	if [ $rc -ne 0 ]; then echo "-ta should be valid (rc=$rc)" >&2; return 1; fi
-	case "$out" in *"Stateful directory"*) : ;; *) echo "-ta should include -a (about text)" >&2; return 1;; esac
-	# -th should include -h (help)
-	out=$("$DIRTREE_BIN" -th 2>/dev/null)
-	case "$out" in *"Usage: dirtree"*) : ;; *) echo "-th should include -h (help)" >&2; return 1;; esac
+	out=$("$DIRTREE_BIN" -ah 2>/dev/null); rc=$?
+	if [ $rc -ne 0 ]; then echo "-ah should be valid (rc=$rc)" >&2; return 1; fi
+	case "$out" in *"Usage: dirtree"*) : ;; *) echo "-ah should show help" >&2; return 1;; esac
+	# -ha should/g include -h (help)
+	out=$("$DIRTREE_BIN" -ha 2>/dev/null)
+	case "$out" in *"Usage: dirtree"*) : ;; *) echo "-ha should/g include -h (help)" >&2; return 1;; esac
 	# Arg-taking shorts do NOT cluster: -dh is not a valid cluster.
 	"$DIRTREE_BIN" -dh /tmp >/dev/null 2>&1
 	if [ $? -eq 0 ]; then echo "-dh (arg-flag cluster) should be rejected" >&2; return 1; fi
 }
 
-test_temp_leaves_existing_state_untouched() {
+test_view_flags_leave_existing_state_untouched() {
 	# With a pre-existing state file, --temp must not modify it.
 	local workspace target before after
 	workspace=$(new_tmpdir); target="$workspace/temp2"; mkdir -p "$target/sub"
-	"$DIRTREE_BIN" --depth 3 --persist "$target" >/dev/null 2>&1
+	(cd "$target" && "$DIRTREE_BIN" depth 3) >/dev/null 2>&1 || return 1
 	before=$(cat "$target/.dirtree-state")
-	"$DIRTREE_BIN" --depth 1 --temp "$target" >/dev/null 2>&1
+	"$DIRTREE_BIN" --depth 1 "$target" >/dev/null 2>&1
 	after=$(cat "$target/.dirtree-state")
 	if [ "$before" != "$after" ]; then
 		echo "--temp must not modify an existing state file" >&2
@@ -5134,7 +4983,81 @@ test_version_quiet_when_cache_matches() {
 		return 1
 	fi
 }
+test_view_command_boundary() (
+	local fixture
+	new_tmpdir >/dev/null || return 1
+	fixture=${TEST_TEMP_PATHS[-1]}
+	cd "$fixture" || return 1
+	export HOME="$fixture" XDG_CACHE_HOME="$fixture/cache" DIRTREE_LANG=en
+	mkdir bin || return 1
+	touch bin/tool visible.txt hidden.txt || return 1
+	printf 'ver=1.2\ndepth=1\ncolor=false\n' >.dirtree-state
+	cp .dirtree-state before || return 1
+	local output token
+	output=$("$DIRTREE_BIN" --simple --open bin --depth 2 --hide hidden.txt 2>stderr) || return 1
+	[[ "$output" == *tool* && "$output" != *hidden.txt* ]] || return 1
+	cmp -s before .dirtree-state || { echo 'view flags changed saved state' >&2; return 1; }
+	output=$("$DIRTREE_BIN" --simple -o bin --depth=2 -H hidden.txt -s visible.txt 2>stderr) || return 1
+	[[ "$output" == *tool* && "$output" != *hidden.txt* ]] && cmp -s before .dirtree-state || return 1
+	for token in --temp -t --temporary --persist --save; do
+		if "$DIRTREE_BIN" --depth 2 "$token" >stdout 2>stderr; then
+			echo "$token should be a usage error" >&2
+			return 1
+		fi
+		[[ ! -s stdout ]] && rg -q 'depth N' stderr || return 1
+		cmp -s before .dirtree-state || return 1
+	done
+	if "$DIRTREE_BIN" --rewrite-settings >stdout 2>stderr; then return 1; fi
+	rg -q 'dirtree rewrite-settings' stderr && cmp -s before .dirtree-state || return 1
+	"$DIRTREE_BIN" depth 2 >stdout 2>stderr && "$DIRTREE_BIN" color on >stdout 2>stderr || return 1
+	rg -qx 'depth=2' .dirtree-state && rg -qx 'color=true' .dirtree-state || return 1
+	"$DIRTREE_BIN" depth=3 >stdout 2>stderr || return 1
+	rg -qx 'depth=3' .dirtree-state || return 1
+	output=$("$DIRTREE_BIN" --simple --depth=1 2>stderr) || return 1
+	[[ "$output" != *tool* ]] && rg -qx 'depth=3' .dirtree-state || return 1
+	if "$DIRTREE_BIN" depth 2 color off >stdout 2>stderr; then return 1; fi
+	rg -qx 'depth=3' .dirtree-state && rg -qx 'color=true' .dirtree-state || return 1
+	"$DIRTREE_BIN" hide -- -scratch --save >stdout 2>stderr || return 1
+	rg -qx $'\t-scratch' .dirtree-state && rg -qx $'\t--save' .dirtree-state || return 1
+	"$DIRTREE_BIN" c bin && "$DIRTREE_BIN" hide hidden.txt || return 1
+	output=$("$DIRTREE_BIN" --simple 2>stderr) || return 1
+	[[ "$output" == *'bin/*'* && "$output" != *tool* && "$output" != *hidden.txt* ]] || return 1
+	"$DIRTREE_BIN" o bin && "$DIRTREE_BIN" show hidden.txt && "$DIRTREE_BIN" h visible.txt && "$DIRTREE_BIN" s visible.txt || return 1
+	output=$("$DIRTREE_BIN" --simple 2>stderr) || return 1
+	[[ "$output" == *tool* && "$output" == *hidden.txt* && "$output" == *visible.txt* ]]
+)
+
+test_inherited_view_notice() (
+	new_tmpdir >/dev/null || return 1
+	local fixture=${TEST_TEMP_PATHS[-1]}
+	export HOME="$fixture" XDG_CACHE_HOME="$fixture/cache" DIRTREE_LANG=en
+	mkdir -p "$fixture/project/bin" || return 1
+	touch "$fixture/project/bin/tool" || return 1
+	printf 'ver=1.2\ndepth=1\nhide=[\n\tmissing.txt\n]\n' > "$fixture/.dirtree-state"
+	printf 'ver=1.2\nopen=[\n\tbin\n]\n' > "$fixture/project/.dirtree-state"
+	local output
+	output=$("$DIRTREE_BIN" --simple "$fixture/project" 2>"$fixture/stderr") || return 1
+	[[ "$output" == *'bin/*'* && "$output" != *tool* ]] || return 1
+	rg -Fq 'depth=1' "$fixture/stderr" && rg -Fq "$fixture/.dirtree-state" "$fixture/stderr" || return 1
+	! rg -q 'missing.txt|hide' "$fixture/stderr" || return 1
+	output=$("$DIRTREE_BIN" --simple --depth 2 "$fixture/project" 2>"$fixture/stderr") || return 1
+	[[ "$output" == *tool* && ! -s "$fixture/stderr" ]] || return 1
+
+	# A matching inherited glob is used. The local opposite rule wins on the
+	# next invocation and should remove that explanation.
+	printf 'ver=1.2\ndepth=2\nhide=[\n\t*.tmp\n\tmissing.txt\n]\n' > "$fixture/.dirtree-state"
+	touch "$fixture/project/hidden.tmp" || return 1
+	output=$("$DIRTREE_BIN" --simple "$fixture/project" 2>"$fixture/stderr") || return 1
+	[[ "$output" != *hidden.tmp* ]] && rg -Fq 'hide=*.tmp' "$fixture/stderr" || return 1
+	! rg -Fq 'missing.txt' "$fixture/stderr" || return 1
+	(cd "$fixture/project" && "$DIRTREE_BIN" show '*.tmp' && "$DIRTREE_BIN" depth=2) 2>"$fixture/stderr" || return 1
+	output=$("$DIRTREE_BIN" --simple "$fixture/project" 2>"$fixture/stderr") || return 1
+	[[ "$output" == *hidden.tmp* && ! -s "$fixture/stderr" ]]
+)
+
 run_all_tests() {
+	run_test "view flags are temporary and bare commands save state" test_view_command_boundary
+	run_test "footer identifies inherited depth only when used" test_inherited_view_notice
 	run_test "dirtree root resolves repo" \
 		test_dirtree_root_points_to_repo_root
 	run_test "encode_printable reads stdin" \
@@ -5447,28 +5370,21 @@ run_all_tests() {
 		test_no_color_then_color_restores
 	run_test "--no-hyperlinks then --hyperlinks restores" \
 		test_no_hyperlinks_then_hyperlinks_restores
-	run_test "--temp/-t/--temporary/DIRTREE_TEMP apply without persisting" \
-		test_temp_applies_without_persisting
 	run_test "non-TTY presentation settings are temporary by default" \
 		test_non_tty_settings_are_temporary_by_default
-	run_test "--persist/--save and temporary-policy precedence" \
-		test_persist_save_and_temp_precedence
-	run_test "semantic view mutations persist unless explicitly temporary" \
-		test_semantic_view_mutations_persist_unless_temp
 	run_test "--color forces piped color without implicit persistence" \
 		test_color_flag_forces_color_when_piped_without_persisting
-	run_test "implicit persistence reason provenance and mute control" \
-		test_implicit_persistence_reason_and_mute
+	run_test "plain listing without inherited state stays silent" test_plain_listing_silent
 	run_test "localized affirmative --color/--hyperlinks aliases" \
 		test_localized_color_hyperlink_affirmative
-	run_test "short single-letter flags cluster (-ta)" \
+	run_test "short single-letter flags cluster (-ah)" \
 		test_short_flag_clustering
 	run_test "attached short-flag args (-d3/-td3/-p<path>)" \
 		test_attached_short_flag_args
 	run_test "cluster expansion respects -- and --path" \
 		test_cluster_expansion_respects_end_of_options
-	run_test "--temp leaves existing state untouched" \
-		test_temp_leaves_existing_state_untouched
+	run_test "view flags leave existing state untouched" \
+		test_view_flags_leave_existing_state_untouched
 	run_test "--lang accepts uppercase codes" \
 		test_lang_code_case_insensitive
 	run_test "invalid --lang errors even with --help" \
