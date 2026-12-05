@@ -40,8 +40,8 @@ documented justification (and usually a conversation with Peter).
    only work on the dev machine (e.g. POSIX-only env access where Windows needs
    `std.process.getEnvVarOwned`).
 
-10. **jj only — never raw `git`.** SCM goes through `jj` (with `jj git push/fetch`
-    for GitHub). `gh` is fine for PRs/issues/releases. Commit messages carry **no**
+10. **Use Git directly.** Preserve local work and history.
+    `gh` is fine for PRs/issues/releases. Commit messages carry **no**
     AI attribution (enforced by a pre-commit hook).
 
 11. **Build via the top-level scripts.** Use `./build` / `./run-tests` (nix-sandboxed).
