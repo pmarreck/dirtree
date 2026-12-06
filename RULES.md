@@ -50,3 +50,7 @@ documented justification (and usually a conversation with Peter).
 
 12. **Numeric args reject negatives and overflow.** `-d`/`--max-lines` exit non-zero
     on negative or out-of-range (u32) values.
+
+13. **Keep the shared glob grammar in sync with fsearch.** Dirtree is the source
+    of truth for glob-to-PCRE2 behavior. Coordinate changes with fsearch and
+    verify deterministic tests in both projects.
