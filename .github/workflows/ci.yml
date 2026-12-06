@@ -73,29 +73,16 @@ jobs:
         if: matrix.can-test
         run: zig build test ${{ matrix.zig-target && format('-Dtarget={0}', matrix.zig-target) || '' }}
 
-      - name: Install test dependencies
-        if: matrix.can-test && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y luajit ripgrep
-
-      - name: Install test dependencies (macOS)
-        if: matrix.can-test && runner.os == 'macOS'
-        run: brew install bash luajit ripgrep || true
-
-      - name: Install printable-binary (test dependency)
+      - name: Install Nix for integration tests
         if: matrix.can-test
-        run: |
-          git clone --depth 1 https://github.com/pmarreck/printable-binary.git /tmp/printable-binary
-          echo "/tmp/printable-binary/bin" >> $GITHUB_PATH
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
 
       - name: Integration tests
         if: matrix.can-test
-        run: |
-          export PATH="$PWD/zig-out/bin:$PATH"
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            "$(brew --prefix)/bin/bash" tests/dirtree_test
-          else
-            bash tests/dirtree_test
-          fi
+        run: nix develop -c bash tests/dirtree_test
 
       - name: Upload binary
         uses: actions/upload-artifact@v6

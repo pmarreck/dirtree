@@ -19,6 +19,19 @@
         pname = "dirtree";
         version = "1.0.0";
 
+        # Use the tracked LuaJIT implementation, not an untracked platform binary
+        # from a developer checkout. This is a test tool, never a CLI dependency.
+        printableBinarySource = pkgs.fetchFromGitHub {
+          owner = "pmarreck";
+          repo = "printable-binary";
+          rev = "322f95ac406c7bee5f84c44cbebb043329a5c5b1";
+          hash = "sha256-m0S39r1RGsaIHYCfg5xm3KhVPCAXTkTwt1hxv7II8Lo=";
+        };
+        printableBinary = pkgs.writeShellScriptBin "printable-binary" ''
+          export PRINTABLE_BINARY_MAP=${printableBinarySource}/character_map.txt
+          exec ${pkgs.luajit}/bin/luajit ${printableBinarySource}/bin/printable-binary-luajit "$@"
+        '';
+
         zigDepsHash = "sha256-CZYaUzlhZdEIT0Wep+Pw7yvyDcfJMsrgJUMZJIS0OBo=";
 
         zigDeps = pkgs.stdenv.mkDerivation {
@@ -48,10 +61,16 @@
         devShells.default = pkgs.mkShell {
           buildInputs = [
             zig
+            printableBinary
+            pkgs.bash
+            pkgs.file
+            pkgs.perl
+            pkgs.ripgrep
             # SCM-priority tests exercise real git and jj working copies.
             pkgs.git
             pkgs.jujutsu
           ];
+          PRINTABLE_BINARY_BIN = "${printableBinary}/bin/printable-binary";
         };
 
         packages.default = pkgs.stdenv.mkDerivation {

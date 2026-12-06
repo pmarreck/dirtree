@@ -147,6 +147,7 @@ export PRINTABLE_BINARY_MUTE_STATS=${PRINTABLE_BINARY_MUTE_STATS:-true}
 
 # shellcheck disable=SC1091
 source "$TEST_SCRIPT_DIR/capture.bash"
+source "$TEST_SCRIPT_DIR/state_preservation.bash"
 
 PRINTABLE_CACHE_FILE=${PRINTABLE_CACHE_FILE:-"$TEST_TMPDIR/printable-cache"}
 declare -A PRINTABLE_CACHE=()
@@ -5056,6 +5057,7 @@ test_inherited_view_notice() (
 )
 
 run_all_tests() {
+	run_test "depth and settings rewrite preserve annotations" test_depth_and_rewrite_preserve_annotations
 	run_test "view flags are temporary and bare commands save state" test_view_command_boundary
 	run_test "footer identifies inherited depth only when used" test_inherited_view_notice
 	run_test "dirtree root resolves repo" \
