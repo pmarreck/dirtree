@@ -56,6 +56,26 @@
           dontInstall = true;
           dontFixup = true;
         };
+        mkPackage = optimize: pkgs.stdenv.mkDerivation {
+          inherit pname version;
+          src = self;
+          nativeBuildInputs = [ zig ]
+            ++ pkgs.lib.optionals isDarwin [
+              pkgs.darwin.cctools
+              pkgs.apple-sdk
+            ];
+          dontConfigure = true;
+          buildPhase = ''
+            export HOME="$TMPDIR"
+            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+            mkdir -p $ZIG_GLOBAL_CACHE_DIR
+            cp -r ${zigDeps}/* $ZIG_GLOBAL_CACHE_DIR/
+            chmod -R u+w $ZIG_GLOBAL_CACHE_DIR
+            zig build --prefix $out -Doptimize=${optimize}
+          '';
+          dontInstall = true;
+          dontFixup = true;
+        };
       in
       {
         devShells.default = pkgs.mkShell {
@@ -73,26 +93,8 @@
           PRINTABLE_BINARY_BIN = "${printableBinary}/bin/printable-binary";
         };
 
-        packages.default = pkgs.stdenv.mkDerivation {
-          inherit pname version;
-          src = self;
-          nativeBuildInputs = [ zig ]
-            ++ pkgs.lib.optionals isDarwin [
-              pkgs.darwin.cctools
-              pkgs.apple-sdk
-            ];
-          dontConfigure = true;
-          buildPhase = ''
-            export HOME="$TMPDIR"
-            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
-            mkdir -p $ZIG_GLOBAL_CACHE_DIR
-            cp -r ${zigDeps}/* $ZIG_GLOBAL_CACHE_DIR/
-            chmod -R u+w $ZIG_GLOBAL_CACHE_DIR
-            zig build --prefix $out -Doptimize=ReleaseFast
-          '';
-          dontInstall = true;
-          dontFixup = true;
-        };
+        packages.default = mkPackage "ReleaseFast";
+        packages.debug = mkPackage "Debug";
 
         # The check Garnix was missing: it builds packages.default (compile only),
         # but nothing RAN the tests or EXECUTED the binary — so a passing build said

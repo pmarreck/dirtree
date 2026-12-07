@@ -17,7 +17,7 @@ same curated snapshot reproduces locally and for collaborators.
   hyperlinks) and a glyph-free `--simple` mode that is LLM- and pipe-friendly.
 - **Stateful, not stateless.** State lives in `.dirtree-state`, is inheritable
   down the directory chain, and is edited through the CLI (`open`/`close`/
-  `show`/`hide`/`note`/`--depth`/…), never hand-tweaked as a chore.
+  `show`/`hide`/`note`/`depth`/…), never hand-tweaked as a chore.
 - **Cross-platform.** One binary per the 5 supported OS/arch combos (macOS
   aarch64, Linux aarch64/x86_64-musl, Windows aarch64/x86_64).
 - **i18n-first.** 50 locales (incl. 5 RTL), with compile-time enforcement that no
@@ -63,8 +63,8 @@ of state + scanned entries).
 
 ## Build & test
 
-- `./build` — builds via `nix build` (sandboxed; avoids host-OS libSystem issues),
-  copies to `zig-out/bin/dirtree`.
+- `./build` builds via Nix and publishes a native `bin/<PLATFORM>/dirtree` link
+  on Linux or Apple Silicon macOS. Debug builds do not update the link.
 - `./test` runs the Zig tests through Nix, then the Bash integration and build-tooling tests in `tests/`.
 - Garnix CI evaluates `packages.*` / `checks.*` from `flake.nix` across all 5
   targets on every push.

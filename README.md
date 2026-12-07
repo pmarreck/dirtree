@@ -131,8 +131,7 @@ Because the output is native `<details>`/`<summary>`, it renders **right here on
 
 **None at runtime.** `dirtree` is a self-contained native binary.
 
-Build dependencies:
-- [Zig](https://ziglang.org/) 0.16+ (or use the Nix flake)
+Build dependency: Nix with flakes enabled. The flake supplies the pinned Zig toolchain.
 
 ## Getting started
 
@@ -167,6 +166,13 @@ nix build
 ```
 
 `./build` prints a one-line warning (never blocks) if the `nixpkgs` pinned in `flake.lock` is more than 7 days old, with a suggested `nix flake update`. Tune the threshold with `FLAKE_LOCK_STALE_DAYS=N`, or set it to `0` to silence the check.
+
+On Linux and Apple Silicon macOS, `./build` publishes `bin/<PLATFORM>/dirtree`
+as a relative link to a retained Nix output. If `$PLATFORM` is set, it must match
+the native Nix system; otherwise the build derives it. Add `bin/<PLATFORM>/` to
+your PATH ahead of any legacy `zig-out/bin` entry. `./build --debug` builds a
+separate binary without changing the command on PATH. Windows targets are not
+published by this native Nix wrapper.
 
 Saved commands write `.dirtree-state` in the current directory. Commit or share those files to share your view. Listing the tree never writes settings, regardless of where the output goes.
 

@@ -1,6 +1,7 @@
 .DS_Store
 .codescan
 zig-out/
+/bin/*/*
 .zig-cache/
 .serena
 zig-pkg/

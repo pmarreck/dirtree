@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Exercise the real build wrapper in a disposable checkout with a Nix probe.
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
+workspace=$(mktemp -d "${TMPDIR:-/tmp}/dirtree-publication.XXXXXXXX") || exit 1
+trap 'rm -rf -- "$workspace"' EXIT
+export HOME="$workspace/home" XDG_CACHE_HOME="$workspace/cache"
+export XDG_CONFIG_HOME="$workspace/config" XDG_STATE_HOME="$workspace/state"
+export XDG_DATA_HOME="$workspace/data" XDG_RUNTIME_DIR="$workspace/runtime"
+mkdir -p "$HOME" "$workspace/project/scripts" "$workspace/tools" "$workspace/product/bin" || exit 1
+cp "$root/build" "$workspace/project/" || exit 1
+cp "$root/scripts/flake_staleness.sh" "$workspace/project/scripts/" || exit 1
+cd "$workspace/project" || exit 1
+export PATH="$workspace/tools:$PATH" PROBE_ROOT="$workspace"
+cat > "$workspace/tools/nix" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  eval) printf '%s' "$PROBE_SYSTEM" ;;
+  build)
+    [[ ${PROBE_FAIL:-0} != 1 ]] || exit 42
+    while (( $# )); do
+      case "$1" in
+        --print-out-paths) printf '%s\n' "$PROBE_ROOT/product" ;;
+        --out-link) ln -sfn "$PROBE_ROOT/product" "$2" || exit; shift ;;
+      esac
+      shift
+    done ;;
+  *) exit 99 ;;
+esac
+SH
+printf '#!/usr/bin/env bash\nprintf "probe binary\\n"\n' > "$workspace/product/bin/dirtree" || exit 1
+chmod +x "$workspace/tools/nix" "$workspace/product/bin/dirtree" || exit 1
+
+for fixture in 'linux-amd64 x86_64-linux musl/' 'linux-arm64 aarch64-linux musl/' 'macos-arm64 aarch64-darwin'; do
+  read -r platform system variant <<< "$fixture"
+  PLATFORM="$platform" PROBE_SYSTEM="$system" ./build > "$workspace/build.out" || exit 1
+  link="bin/$platform/dirtree"
+  expected="../../zig-out/$platform/${variant}release/bin/dirtree"
+  if [[ ! -L "$link" || $(readlink "$link") != "$expected" || $("$link") != 'probe binary' ]]; then
+    printf 'Not published in the expected platform namespace: %s\n' "$platform" >&2
+    exit 1
+  fi
+done
+PROBE_SYSTEM=x86_64-linux env -u PLATFORM ./build > "$workspace/build.out" || exit 1
+PLATFORM=linux-amd64 PROBE_SYSTEM=x86_64-linux ./build --debug > "$workspace/build.out" || exit 1
+[[ -x zig-out/linux-amd64/musl/debug/bin/dirtree &&
+   $(readlink bin/linux-amd64/dirtree) == ../../zig-out/linux-amd64/musl/release/bin/dirtree ]] || exit 1
+
+for platform in macos-arm64 mswin-amd64 mswin-arm64 ../bogus; do
+  if PLATFORM="$platform" PROBE_SYSTEM=x86_64-linux ./build >/dev/null 2>&1; then
+    printf 'Accepted incompatible PLATFORM=%s\n' "$platform" >&2
+    exit 1
+  fi
+done
+if PLATFORM=linux-amd64 PROBE_SYSTEM=x86_64-linux PROBE_FAIL=1 ./build >/dev/null 2>&1; then
+  printf 'Failed Nix build was reported as successful\n' >&2
+  exit 1
+fi
+[[ $(bin/linux-amd64/dirtree) == 'probe binary' ]] || exit 1
+[[ ! -e bin/mswin-amd64 && ! -e bin/mswin-arm64 && ! -e zig-out/bin && ! -e result ]] || exit 1
+printf 'build_publication_test: native namespaces and failure isolation passed\n'

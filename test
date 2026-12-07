@@ -43,6 +43,15 @@ else
 fi
 
 echo ""
+echo "=== Build publication tests ==="
+if bash "$SCRIPT_DIR/tests/build_publication_test"; then
+	echo "Build publication tests: PASS"
+else
+	((errors++))
+	echo "Build publication tests: FAIL"
+fi
+
+echo ""
 if [[ $errors -eq 0 ]]; then
 	echo "All tests passed."
 else

@@ -1,37 +1,59 @@
 #!/usr/bin/env bash
 set -uo pipefail
-set -E
-
-trap 'echo "ERR at ${BASH_SOURCE[0]}:${LINENO}: $BASH_COMMAND" >&2' ERR
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-run() {
-  "$@" || {
-    echo "FAILED: $*" >&2
-    exit 1
-  }
-}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
+cd "$root" || exit 1
 
 # Advisory: nudge (never block) when the flake's pinned nixpkgs is stale.
 # shellcheck source=scripts/flake_staleness.sh
-source "$SCRIPT_DIR/scripts/flake_staleness.sh"
+source "$root/scripts/flake_staleness.sh"
 
-optimize="ReleaseFast"
-if [[ "${1:-}" == "debug" ]]; then
-  optimize="Debug"
-  shift
+die() { printf 'build: %s\n' "$*" >&2; exit 1; }
+
+case "$#:${1:-}" in
+  0:) package=default; profile=release ;;
+  1:debug|1:--debug) package=debug; profile=debug ;;
+  1:-h|1:--help) printf 'Usage: ./build [--debug]\nBuild with Nix. Release builds publish under bin/<PLATFORM>/.\n'; exit 0 ;;
+  *) die 'usage: ./build [--debug]' ;;
+esac
+
+command -v nix >/dev/null || die 'Nix is required'
+system=$(nix eval --impure --raw --expr builtins.currentSystem) || exit 1
+case "$system" in
+  x86_64-linux) native=linux-amd64; variant=musl/ ;;
+  aarch64-linux) native=linux-arm64; variant=musl/ ;;
+  aarch64-darwin) native=macos-arm64; variant= ;;
+  *) die "no native dirtree Nix package for $system" ;;
+esac
+platform=${PLATFORM:-$native}
+[[ $platform == "$native" ]] || die "PLATFORM=$platform does not match the native Nix system ($system, $native)"
+
+check_flake_staleness "$root/flake.lock"
+product="zig-out/$platform/${variant}$profile"
+entry="bin/$platform/dirtree"
+lock="zig-out/$platform/.build-lock"
+mkdir -p "${product%/*}" || exit 1
+mkdir "$lock" || die "another build may be active; check $lock"
+trap 'rmdir "$lock"' EXIT
+
+if [[ $profile == release && -e $entry && ! -L $entry ]]; then
+  die "refusing to replace a non-symlink: $entry"
 fi
+candidate=$(nix build --no-update-lock-file --no-write-lock-file --no-link --print-out-paths ".#packages.$system.$package") || exit 1
+[[ -x $candidate/bin/dirtree ]] || die 'the Nix output does not contain an executable dirtree'
+"$candidate/bin/dirtree" --about >/dev/null || die 'the Nix binary could not run on this host'
+# Root the artifact we just verified, without reevaluating the source tree.
+nix build --out-link "$product" "$candidate" || exit 1
+[[ $product -ef $candidate ]] || die 'could not retain the verified Nix output'
 
-check_flake_staleness "$SCRIPT_DIR/flake.lock"
-
-if [[ "$optimize" != "ReleaseFast" ]]; then
-  # Non-release builds use zig directly (local dev, no need for Nix reproducibility)
-  run zig build "-Doptimize=$optimize" "$@"
-elif command -v nix >/dev/null 2>&1; then
-  run nix build "$@"
-  mkdir -p zig-out/bin
-  run install -m755 result/bin/* zig-out/bin/
+if [[ $profile == release ]]; then
+  mkdir -p "${entry%/*}" || exit 1
+  pending="$lock/dirtree"
+  ln -s "../../$product/bin/dirtree" "$pending" || exit 1
+  # The temporary link does not need to resolve until it is moved next to the entry.
+  if [[ -d $entry ]] || ! mv -f -- "$pending" "$entry"; then
+    die "could not publish $entry; temporary link is in $lock"
+  fi
+  printf '%s\n' "$root/$entry"
 else
-  run zig build "-Doptimize=$optimize" "$@"
+  printf '%s\n' "$root/$product/bin/dirtree"
 fi
