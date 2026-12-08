@@ -9,7 +9,7 @@ in `docs/plan_context/`.
 - [x] Introduce one persistent open/close/show/hide/depth/color command per invocation, with short path-rule aliases, both depth value spellings, temporary view flags, and guidance for retired persistence options. (id: 01a24779b0ef76398a118a343ed2eef8, done: 2026-12-05T14:09:00-05:00, commit: ce0369d)
 - [x] Isolate state-writer temporary files by process ID so concurrent writers cannot collide. (done: 2026-10-14T14:45:00-04:00, commit: f167a62, id: 01a13bbb67e070008019c5966bd1a89f)
 - [ ] Reproduce and fully fix annotation-loss/state-rewrite regression; add a direct regression test. (context: docs/plan_context/state-annotation-loss.md, id: 01a249ce2a2e7714a449d527ca3e115e)
-- [ ] Add macOS and Windows platform locale adapters with pure fallback-selection tests. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3470ceaa9dc78c06c9c823)
+- [x] Add macOS and Windows platform locale adapters with pure fallback-selection tests. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3470ceaa9dc78c06c9c823, done: 2026-12-07T23:44:41.024235624-05:00, commit: 211ce42)
 - [ ] Translate the annotate error family under the bilingual-error rule. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a39798a920341006e6e452f)
 - [ ] Verify the TUI on a native Windows console, including mouse delivery and terminal restoration. (context: docs/plan_context/tui.md, id: 01a253b0d3e877938bc5fb1d7e9dc4df, blocker: native Windows console needed)
 
