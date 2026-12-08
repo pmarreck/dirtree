@@ -285,7 +285,7 @@ pub fn parseLocaleCode(code_str: []const u8) ?Locale {
     var best_len: usize = 0;
     inline for (all_locales) |loc| {
         const lc = comptime loc.code();
-        if (code_str.len >= lc.len and std.ascii.eqlIgnoreCase(code_str[0..lc.len], lc)) {
+        if (code_str.len >= lc.len and matchesLocaleCode(code_str[0..lc.len], lc)) {
             const at_boundary = code_str.len == lc.len or switch (code_str[lc.len]) {
                 '_', '-', '.' => true,
                 else => false,
@@ -315,8 +315,14 @@ pub fn parseLocaleCode(code_str: []const u8) ?Locale {
     return best;
 }
 
-/// Detect locale from environment variables.
-/// Priority: LC_MESSAGES > LANG > fallback to English.
+fn matchesLocaleCode(input: []const u8, canonical: []const u8) bool {
+    for (input, canonical) |actual, expected| {
+        if (expected == '_' and actual == '-') continue;
+        if (std.ascii.toLower(actual) != expected) return false;
+    }
+    return true;
+}
+
 /// True for the POSIX portable ("C") / "POSIX" locale, with an optional
 /// .encoding suffix (e.g. "C.UTF-8"). Such a value explicitly requests no
 /// localization, so it resolves to English rather than falling through.
@@ -352,20 +358,32 @@ pub fn pickLocaleFromEnvValues(
     lc_messages: ?[]const u8,
     lang: ?[]const u8,
 ) Locale {
+    return pickExplicitLocale(.{ .app = dirtree_lang, .language = language, .all = lc_all, .messages = lc_messages, .lang = lang }) orelse .en;
+}
+
+const LocaleEnvironment = struct {
+    app: ?[]const u8 = null,
+    language: ?[]const u8 = null,
+    all: ?[]const u8 = null,
+    messages: ?[]const u8 = null,
+    lang: ?[]const u8 = null,
+};
+
+fn pickExplicitLocale(env: LocaleEnvironment) ?Locale {
     // 1. Application override (project-prefixed) wins outright when it names a
     //    locale we recognize; a stray/garbled value simply defers to the rest.
-    if (envHasValue(dirtree_lang)) |v| {
+    if (envHasValue(env.app)) |v| {
+        if (isPortableLocale(v)) return .en;
         if (parseLocaleCode(v)) |loc| return loc;
     }
     // 2. The controlling POSIX category is the FIRST of LC_ALL > LC_MESSAGES >
-    //    LANG that is set; nothing set means the default "C" locale.
-    const posix_val: ?[]const u8 = envHasValue(lc_all) orelse envHasValue(lc_messages) orelse envHasValue(lang);
-    const active_is_portable = if (posix_val) |v| isPortableLocale(v) else true;
+    //    LANG that is set; nothing set permits the OS fallback.
+    const posix_val = envHasValue(env.all) orelse envHasValue(env.messages) orelse envHasValue(env.lang) orelse return null;
     // 3. GNU gettext honors LANGUAGE (a colon-separated catalog-preference
     //    list) AHEAD of the POSIX categories — but only when the active locale
     //    is not the portable "C"/"POSIX" locale (the C-locale exception).
-    if (!active_is_portable) {
-        if (envHasValue(language)) |list| {
+    if (!isPortableLocale(posix_val)) {
+        if (envHasValue(env.language)) |list| {
             var lang_it = std.mem.splitScalar(u8, list, ':');
             while (lang_it.next()) |entry| {
                 if (entry.len == 0) continue;
@@ -373,21 +391,27 @@ pub fn pickLocaleFromEnvValues(
             }
         }
     }
-    // 4. POSIX result: the controlling category (a set-but-"C" value => English),
-    //    or English when nothing is set.
-    if (posix_val) |v| return interpretPosixLocale(v);
-    return .en;
+    // 4. The controlling category wins even when it resolves to English.
+    return interpretPosixLocale(posix_val);
+}
+
+fn pickLocaleWithFallback(env: LocaleEnvironment, context: anytype, comptime fallback: fn (@TypeOf(context)) ?Locale) Locale {
+    return pickExplicitLocale(env) orelse fallback(context) orelse .en;
+}
+
+fn osLocale(_: void) ?Locale {
+    return @import("platform_locale.zig").preferred(Locale, parseLocaleCode);
 }
 
 pub fn detectLocaleFromEnv() Locale {
     const runtime = @import("../runtime.zig");
-    return pickLocaleFromEnvValues(
-        runtime.getEnv("DIRTREE_LANG"),
-        runtime.getEnv("LANGUAGE"),
-        runtime.getEnv("LC_ALL"),
-        runtime.getEnv("LC_MESSAGES"),
-        runtime.getEnv("LANG"),
-    );
+    return pickLocaleWithFallback(.{
+        .app = runtime.getEnv("DIRTREE_LANG"),
+        .language = runtime.getEnv("LANGUAGE"),
+        .all = runtime.getEnv("LC_ALL"),
+        .messages = runtime.getEnv("LC_MESSAGES"),
+        .lang = runtime.getEnv("LANG"),
+    }, {}, osLocale);
 }
 
 /// The five right-to-left script locales in the baseline set.
@@ -479,6 +503,38 @@ test "env precedence: LANGUAGE ignored when no POSIX category is set (default C)
 
 test "env precedence: DIRTREE_LANG still beats LANGUAGE" {
     try std.testing.expectEqual(Locale.es, pickLocaleFromEnvValues("es", "de", null, null, "en_US.UTF-8"));
+}
+
+test "OS language fallback runs only when no explicit locale wins" {
+    const Sentinel = struct {
+        fn osChoice(calls: *usize) ?Locale {
+            calls.* += 1;
+            return .ja;
+        }
+    };
+    var calls: usize = 0;
+    try std.testing.expectEqual(Locale.en, pickLocaleWithFallback(.{ .app = "C" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(Locale.en, pickLocaleWithFallback(.{ .all = "C.UTF-8", .language = "fr" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(Locale.en, pickLocaleWithFallback(.{ .messages = "POSIX", .lang = "de" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(Locale.en, pickLocaleWithFallback(.{ .lang = "unknown" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(Locale.de, pickLocaleWithFallback(.{ .app = "de", .all = "C" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(@as(usize, 0), calls);
+    try std.testing.expectEqual(Locale.ja, pickLocaleWithFallback(.{ .app = "invalid", .language = "fr", .lang = "" }, &calls, Sentinel.osChoice));
+    try std.testing.expectEqual(@as(usize, 1), calls);
+}
+
+test "OS language tags match multi-part locale codes" {
+    try std.testing.expectEqual(Locale.pt_br, parseLocaleCode("pt-BR"));
+    try std.testing.expectEqual(Locale.zh_hans, parseLocaleCode("zh-Hans-HK"));
+}
+
+test "unavailable OS language fallback resolves to English" {
+    const Unavailable = struct {
+        fn osChoice(_: void) ?Locale {
+            return null;
+        }
+    };
+    try std.testing.expectEqual(Locale.en, pickLocaleWithFallback(.{}, {}, Unavailable.osChoice));
 }
 
 test "G2 RTL: a known bilingual error is LRM-bracketed for every RTL locale" {
@@ -911,13 +967,14 @@ test "matchLongFlag: annotate and note aliases" {
 }
 
 test "matchLongFlag: localized annotate aliases" {
-    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("nota").?);    // es/it/pt_br
-    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("notiz").?);   // de
+    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("nota").?); // es/it/pt_br
+    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("notiz").?); // de
     try std.testing.expectEqual(CliArg.annotate, matchLongFlag("notatka").?); // pl/uk
-    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("memo").?);    // ja
+    try std.testing.expectEqual(CliArg.annotate, matchLongFlag("memo").?); // ja
 }
 
 test {
+    _ = @import("platform_locale.zig");
     _ = @import("strings.zig");
     _ = @import("cli_aliases.zig");
     _ = @import("ar.zig");
