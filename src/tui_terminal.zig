@@ -9,6 +9,30 @@ pub const Read = union(enum) { byte: u8, event: @import("tui_input.zig").Event, 
 pub const enter_screen = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h\x1b[?2004h";
 pub const leave_screen = "\x1b[?2026l\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
+// Darwin's controlling-terminal alias is selectable, but poll reports it as
+// invalid. Use the Darwin fd_set ABI only on that platform.
+const DarwinFdSet = extern struct { bits: [32]u32 = @splat(0) };
+extern "c" fn select(c_int, *DarwinFdSet, ?*DarwinFdSet, ?*DarwinFdSet, *posix.timeval) c_int;
+
+fn ready(fd: File.Handle) !enum { input, tick, disconnected } {
+    if (comptime os == .macos) {
+        var set = DarwinFdSet{};
+        if (fd < 0 or fd >= set.bits.len * 32) return error.TerminalDescriptorOutOfRange;
+        const index: usize = @intCast(fd);
+        set.bits[index / 32] |= @as(u32, 1) << @intCast(index % 32);
+        var timeout: posix.timeval = .{ .sec = 0, .usec = 45000 };
+        const result = select(fd + 1, &set, null, null, &timeout);
+        return switch (posix.errno(result)) {
+            .SUCCESS => if (result == 0) .tick else .input,
+            .INTR => .tick,
+            else => |err| posix.unexpectedErrno(err),
+        };
+    }
+    var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }};
+    if (try posix.poll(&fds, 45) == 0) return .tick;
+    return if (fds[0].revents & posix.POLL.IN != 0) .input else .disconnected;
+}
+
 pub const Terminal = if (os == .windows) @import("tui_windows.zig").Terminal else if (supported) struct {
     file: File,
     io: std.Io,
@@ -77,9 +101,11 @@ pub const Terminal = if (os == .windows) @import("tui_windows.zig").Terminal els
     pub fn read(self: *@This()) !Read {
         if (interrupted.load(.monotonic)) return .disconnected;
         if (self.start == self.end) {
-            var fd = [_]posix.pollfd{.{ .fd = self.file.handle, .events = posix.POLL.IN, .revents = 0 }};
-            if (try posix.poll(&fd, 45) == 0) return .tick;
-            if (fd[0].revents & posix.POLL.IN == 0) return .disconnected;
+            switch (try ready(self.file.handle)) {
+                .input => {},
+                .tick => return .tick,
+                .disconnected => return .disconnected,
+            }
             self.end = self.file.readStreaming(self.io, &.{&self.pending}) catch |err| switch (err) {
                 error.EndOfStream => return .disconnected,
                 else => return err,

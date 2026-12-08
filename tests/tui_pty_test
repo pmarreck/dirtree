@@ -6,8 +6,8 @@ lassign $argv dirtree fixture
 proc require_text {needle} {
     expect {
         -exact $needle { return }
-        timeout { error "TUI did not show: $needle" }
-        eof { error "TUI exited before showing: $needle" }
+        timeout { error "TUI did not show: $needle; remaining output: [array get expect_out]" }
+        eof { error "TUI exited before showing: $needle; remaining output: [array get expect_out]" }
     }
 }
 proc click {button x y} {
