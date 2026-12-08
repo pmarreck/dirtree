@@ -11,6 +11,7 @@ in `docs/plan_context/`.
 - [ ] Reproduce and fully fix annotation-loss/state-rewrite regression; add a direct regression test. (context: docs/plan_context/state-annotation-loss.md, id: 01a249ce2a2e7714a449d527ca3e115e)
 - [ ] Add macOS and Windows platform locale adapters with pure fallback-selection tests. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3470ceaa9dc78c06c9c823)
 - [ ] Translate the annotate error family under the bilingual-error rule. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a39798a920341006e6e452f)
+- [ ] Verify the TUI on a native Windows console, including mouse delivery and terminal restoration. (context: docs/plan_context/tui.md, id: 01a253b0d3e877938bc5fb1d7e9dc4df, blocker: native Windows console needed)
 
 ## Deferred review
 

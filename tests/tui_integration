@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -uo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/dirtree-tui.XXXXXXXX") || exit 1
+trap 'command rm -rf -- "$fixture"' EXIT
+export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/config" XDG_CACHE_HOME="$fixture/cache"
+export XDG_DATA_HOME="$fixture/data" XDG_STATE_HOME="$fixture/state" XDG_RUNTIME_DIR="$fixture/runtime"
+export TERM=xterm-256color DIRTREE_LANG=en NO_COLOR=1
+mkdir -p "$HOME" "$fixture/project/aa-dir" "$fixture/bin" || exit 1
+fixture=$(cd "$fixture" && pwd -P) || exit 1
+export TUI_OPEN_LOG="$fixture/opened"
+export TUI_OPEN_SIGNAL="$fixture/opener-ready"
+mkfifo "$TUI_OPEN_SIGNAL" || exit 1
+export PATH="$fixture/bin:$PATH"
+for opener in open xdg-open; do
+	printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$@" > "$TUI_OPEN_LOG"' 'printf "must not pollute stdout\n"' 'printf "ready\n" > "$TUI_OPEN_SIGNAL"' > "$fixture/bin/$opener" || exit 1
+	chmod +x "$fixture/bin/$opener" || exit 1
+done
+touch "$fixture/project/aa-dir/nested.txt" "$fixture/project/xx-hide.txt" "$fixture/project/zz-result.txt" || exit 1
+printf 'ver=1.2\ndepth=1\nsort=alpha\nsort_direction=asc\nhide=[\n\tselection\n]\nclose=[\n\taa-dir\n]\n' > "$fixture/project/.dirtree-state" || exit 1
+if ! expect "$root/tests/tui_pty_test" "$DIRTREE_BIN" "$fixture/project" > "$fixture/pty.log" 2>&1; then
+	cat "$fixture/pty.log" >&2
+	exit 1
+fi
+state="$fixture/project/.dirtree-state"
+grep -Fxq $'\txx-hide.txt' "$state" && grep -Fxq $'\taa-dir' "$state" && grep -Fxq 'depth=1' "$state" || exit 1
+grep -Fxq "$fixture/project/zz-result.txt" "$TUI_OPEN_LOG" || exit 1
+cp "$state" "$fixture/before" || exit 1
+if (cd "$fixture/project" && TERM=dumb "$DIRTREE_BIN" tui > "$fixture/no-tty.out" 2> "$fixture/no-tty.err"); then
+	printf 'TUI accepted TERM=dumb\n' >&2
+	exit 1
+fi
+[[ ! -s "$fixture/no-tty.out" ]] && grep -Fq 'compatible terminal' "$fixture/no-tty.err" &&
+	cmp "$fixture/before" "$state" || exit 1
+printf 'TUI PTY: mouse actions persisted, opener invoked, stdout clean, terminal restored\n'

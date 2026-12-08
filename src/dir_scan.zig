@@ -111,7 +111,7 @@ fn getStatInfo(dir: std.Io.Dir, name: []const u8) StatInfo {
 	};
 	return .{
 		.mtime = @intCast(stat.mtime.nanoseconds),
-		.mode = @intCast(stat.permissions.toMode()),
+		.mode = if (std.Io.File.Permissions.has_executable_bit) @intCast(stat.permissions.toMode()) else 0,
 	};
 }
 

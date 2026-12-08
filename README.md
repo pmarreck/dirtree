@@ -142,6 +142,9 @@ Build dependency: Nix with flakes enabled. The flake supplies the pinned Zig too
 # Generate a tree with defaults
 dirtree
 
+# Browse the tree interactively or capture a picked path
+picked=$(dirtree tui)
+
 # Collapse vendor directory and hide .log files
 dirtree --close vendor --hide '/\.log$/'
 
@@ -177,6 +180,21 @@ published by this native Nix wrapper.
 Saved commands write `.dirtree-state` in the current directory. Commit or share those files to share your view. Listing the tree never writes settings, regardless of where the output goes.
 
 The repo includes `dirtree-state.suggested-default-home-dir`, a sample config you can copy to `$HOME/.dirtree-state` if you want global defaults that apply to every subdirectory beneath your home directory. Feel free to tweak it to match your own "baseline" structure before adopting it.
+
+### Interactive tree
+
+`dirtree tui` opens the current directory in a full-screen terminal view. Scroll
+with the wheel, arrows, or Page Up/Down. Double-click a directory (or press
+Enter) to toggle it and save the change. Double-click a file to print its
+absolute path and exit. Right-click a row, or select it and press `m`, for
+**Hide**, **Open**, **Close** (directories), and **Return this path**.
+
+Hide saves a rule; it never deletes the item. Open launches the default app for
+a file or expands and saves a directory. Explicit directory opens can expand
+one level past the depth limit in the TUI. `q` or Escape exits without a path;
+Escape dismisses an open menu first. Only the selected path goes to stdout.
+The TUI honors explicit local Hide and Close rules even for SCM-modified
+entries; the ordinary listing keeps its existing SCM behavior.
 
 ### Persistence, sorting, and depth
 

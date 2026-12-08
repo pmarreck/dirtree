@@ -17,7 +17,7 @@ fi
 echo ""
 echo "=== Bash integration tests ==="
 if test_package=$(nix build --no-link --print-out-paths .); then
-	if DIRTREE_BIN="$test_package/bin/dirtree" nix develop -c bash "$SCRIPT_DIR/tests/dirtree_test" 2>&1; then
+	if DIRTREE_BIN="$test_package/bin/dirtree" nix develop -c bash "$SCRIPT_DIR/tests/integration" 2>&1; then
 		echo "Integration tests: PASS"
 	else
 		((errors+=$?))

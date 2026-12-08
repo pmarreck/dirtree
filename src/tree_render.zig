@@ -78,7 +78,7 @@ fn writeNote(writer: anytype, config: RenderConfig, desc: []const u8) !void {
 			}
 			if (config.use_color) try writer.writeAll(ansi.dim);
 			try writer.writeAll("# ");
-			try writer.writeAll(desc);
+			try writeContent(writer, config, desc);
 			if (config.use_color) try writer.writeAll(ansi.reset);
 			return;
 		}
@@ -86,7 +86,7 @@ fn writeNote(writer: anytype, config: RenderConfig, desc: []const u8) !void {
 	// Inline fallback (ragged): single leading space.
 	if (config.use_color) try writer.writeAll(ansi.dim);
 	try writer.writeAll(" # ");
-	try writer.writeAll(desc);
+	try writeContent(writer, config, desc);
 	if (config.use_color) try writer.writeAll(ansi.reset);
 }
 
@@ -96,6 +96,8 @@ pub const DEFAULT_NOTE_COLUMN: u32 = 40;
 pub const DEFAULT_MAX_LINES: u32 = 500;
 
 pub const RenderConfig = struct {
+	tui_rows: ?*TuiRows = null,
+	tui_safe_text: bool = false,
 	use_color: bool = true,
 	use_icons: bool = true,
 	use_hyperlinks: bool = true,
@@ -114,6 +116,52 @@ pub const RenderConfig = struct {
 	sort_direction: dir_scan.SortDirection = .desc,
 	only_paths: []const []const u8 = &.{},
 };
+
+pub const TuiRow = struct {
+	path: []const u8,
+	is_dir: bool,
+	closed: bool,
+	depth_left: u32,
+};
+
+pub const TuiRows = struct {
+	allocator: std.mem.Allocator,
+	items: std.ArrayList(TuiRow) = .empty,
+
+	fn add(self: *TuiRows, entry: VisibleEntry, depth_left: u32) !void {
+		try self.items.append(self.allocator, .{
+			.path = try self.allocator.dupe(u8, entry.child_rel),
+			.is_dir = entry.entry.kind == .directory,
+			.closed = entry.is_closed or depth_left == 1,
+			.depth_left = depth_left,
+		});
+	}
+};
+
+// A filesystem name or note is data, never terminal input or a second row.
+fn writeContent(writer: anytype, cfg: RenderConfig, input: []const u8) !void {
+	if (!cfg.tui_safe_text) return writer.writeAll(input);
+	var i: usize = 0;
+	while (i < input.len) {
+		const len = std.unicode.utf8ByteSequenceLength(input[i]) catch 0;
+		if (len == 0 or i + len > input.len) {
+			try writer.writeAll("�");
+			i += 1;
+			continue;
+		}
+		const cp = std.unicode.utf8Decode(input[i..][0..len]) catch {
+			try writer.writeAll("�");
+			i += 1;
+			continue;
+		};
+		if (cp < 32 or (cp >= 127 and cp <= 159) or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x2069)) {
+			try writer.writeAll("�");
+		} else {
+			try writer.writeAll(input[i..][0..len]);
+		}
+		i += len;
+	}
+}
 
 /// Tree connector characters.
 const BRANCH = "├── ";
@@ -158,6 +206,7 @@ pub fn renderTree(
 		var mcfg = config;
 		mcfg.note_aligner = &aligner;
 		mcfg.inherited_rules = null;
+		mcfg.tui_rows = null;
 		var mtracker = ColumnTracker{ .inner = null };
 		try renderRootHeader(allocator, &mtracker, abs_dir, mcfg, effective);
 		var mstats = TreeStats{};
@@ -226,7 +275,7 @@ fn renderRootHeader(
 
 		// Parent path prefix in cyan
 		try writer.writeAll(ansi.cyan);
-		try writer.writeAll(parent_path);
+		try writeContent(writer, config, parent_path);
 		if (!std.mem.endsWith(u8, parent_path, "/")) {
 			try writer.writeAll("/");
 		}
@@ -240,7 +289,7 @@ fn renderRootHeader(
 		}
 
 		try writer.writeAll(ansi.bold_blue);
-		try writer.writeAll(display_name);
+		try writeContent(writer, config, display_name);
 		try writer.writeAll(ansi.reset);
 		try writer.writeAll("/");
 	} else {
@@ -251,7 +300,7 @@ fn renderRootHeader(
 			try writer.writeAll(" ");
 		}
 
-		try writer.writeAll(abs_dir);
+		try writeContent(writer, config, abs_dir);
 		try writer.writeAll("/");
 	}
 
@@ -306,6 +355,9 @@ fn renderDir(
 
 	// Second pass: render visible entries
 	for (visible.items, 0..) |vis, idx| {
+		const child_depth = if (config.tui_safe_text and !vis.is_closed and depth_left == 1 and
+			effective.open_literals.contains(vis.child_rel)) @as(u32, 2) else depth_left;
+		if (config.tui_rows) |rows| try rows.add(vis, child_depth);
 		const is_last = idx == visible.items.len - 1;
 		const connector = if (is_last) LAST else BRANCH;
 		const next_prefix_ext = if (is_last) SPACE else VERT;
@@ -317,7 +369,7 @@ fn renderDir(
 		if (vis.entry.kind == .directory) {
 			// Determine marker
 			var marker: []const u8 = "/";
-			if (vis.is_closed or (!vis.is_closed and depth_left <= 1)) {
+			if (vis.is_closed or child_depth <= 1) {
 				// Check if dir has children for /* marker
 				// (applies to closed dirs AND dirs truncated by depth limit)
 				const child_path = if (rel_dir.len == 0)
@@ -335,13 +387,13 @@ fn renderDir(
 			stats.total_lines += 1;
 
 			// Recurse into non-closed directories
-			if (!vis.is_closed and depth_left > 1) {
+			if (!vis.is_closed and child_depth > 1) {
 				try renderDir(
 					allocator,
 					writer,
 					abs_dir,
 					vis.child_rel,
-					depth_left - 1,
+					child_depth - 1,
 					vis.is_closed,
 					next_prefix,
 					effective,
@@ -653,13 +705,15 @@ fn collectVisible(
 		defer allocator.free(child_rel);
 
 		// Evaluate the path
+		const use_priority = !config.tui_safe_text or
+			(!localLiteral(&effective.hide_literals, child_rel) and !localLiteral(&effective.close_literals, child_rel));
 		const eval_result = effective.evaluatePath(
 			child_rel,
 			parent_closed,
 			config.show_hidden,
 			entry.kind == .directory,
-			priority_dirs,
-			priority_files,
+			if (use_priority) priority_dirs else null,
+			if (use_priority) priority_files else null,
 		);
 
 		if (config.inherited_rules) |rules| {
@@ -707,6 +761,10 @@ const VisibleEntry = struct {
 	is_closed: bool,
 	child_rel: []const u8,
 };
+
+fn localLiteral(rules: *const std.StringHashMapUnmanaged(?[]const u8), path: []const u8) bool {
+	return if (rules.get(path)) |source| source == null else false;
+}
 
 /// Build the pure `html_render.HtmlNode` tree for the HTML adapter by walking the
 /// filesystem and reusing the SAME path-evaluation (`collectVisible` →
@@ -821,7 +879,7 @@ fn renderDirEntry(
 		try writer.writeAll(ansi.bold_blue);
 	}
 	if (needs_quote) try writer.writeAll("'");
-	try writer.writeAll(name);
+	try writeContent(writer, config, name);
 	if (needs_quote) try writer.writeAll("'");
 	if (config.use_color) {
 		try writer.writeAll(ansi.reset);
@@ -897,7 +955,7 @@ fn renderFileEntry(
 			try writer.writeAll(ansi.bold_green);
 		}
 	}
-	try writer.writeAll(name);
+	try writeContent(writer, config, name);
 	if (config.use_color) {
 		if (is_symlink or is_executable) {
 			try writer.writeAll(ansi.reset);
@@ -917,7 +975,7 @@ fn renderFileEntry(
 			try writer.writeAll(" -> ");
 			const needs_quote = std.mem.indexOfScalar(u8, target, ' ') != null;
 			if (needs_quote) try writer.writeAll("'");
-			try writer.writeAll(target);
+			try writeContent(writer, config, target);
 			if (needs_quote) try writer.writeAll("'");
 		}
 	}

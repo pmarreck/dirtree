@@ -82,7 +82,7 @@ jobs:
 
       - name: Integration tests
         if: matrix.can-test
-        run: nix develop -c bash tests/dirtree_test
+        run: nix develop -c bash tests/integration
 
       - name: Upload binary
         uses: actions/upload-artifact@v6

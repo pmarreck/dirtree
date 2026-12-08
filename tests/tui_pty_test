@@ -1,0 +1,113 @@
+#!/usr/bin/env expect
+# The TUI and its input share a PTY. Only the selected path goes to stdout.
+set timeout 10
+if {[llength $argv] != 2} { exit 2 }
+lassign $argv dirtree fixture
+proc require_text {needle} {
+    expect {
+        -exact $needle { return }
+        timeout { error "TUI did not show: $needle" }
+        eof { error "TUI exited before showing: $needle" }
+    }
+}
+proc click {button x y} {
+    send -- "\033\[<${button};${x};${y}M\033\[<${button};${x};${y}m"
+}
+proc frame_with {needle} {
+    require_text $needle
+    require_text "\033\[?2026l"
+}
+proc start {fixture dirtree} {
+    global spawn_id
+    cd $fixture
+    spawn -noecho sh -c {
+        stty rows 18 cols 82 || exit 10
+        original=$(stty -g) || exit 11
+        "$1" tui >selection
+        rc=$?
+        test "$(stty -g)" = "$original" || exit 12
+        exit "$rc"
+    } sh $dirtree
+    require_text "\033\[?1049h"
+    frame_with "zz-result.txt"
+}
+proc finish {path expected} {
+    global spawn_id
+    require_text "\033\[?1049l"
+    expect eof
+    set result [wait]
+    if {[lindex $result 3] != 0} { error "TUI failed: $result" }
+    set f [open $path r]
+    set actual [read $f]
+    close $f
+    if {$actual ne $expected} { error "unexpected stdout: $actual" }
+}
+proc opener_ready {channel} {
+    if {[gets $channel] eq "ready"} { set ::opener_result 1 }
+}
+log_user 0
+set fixture [file normalize $fixture]
+start $fixture $dirtree
+# Header is row one. The closed directory sorts first.
+click 0 6 2
+click 0 6 2
+frame_with "nested.txt"
+click 0 6 2
+click 0 6 2
+frame_with "aa-dir/*"
+click 2 6 3
+frame_with "Return this path"
+# Hide is the first menu action; click the menu itself.
+click 0 9 4
+frame_with "zz-result.txt"
+click 2 6 3
+frame_with "Return this path"
+set opener [open $env(TUI_OPEN_SIGNAL) r+]
+fconfigure $opener -blocking 0
+fileevent $opener readable [list opener_ready $opener]
+set deadline [after 5000 {set ::opener_result 0}]
+send -- "\033\[B\r"
+frame_with "zz-result.txt"
+if {![info exists ::opener_result]} { vwait ::opener_result }
+after cancel $deadline
+close $opener
+if {!$opener_result} { error "file opener was not invoked" }
+click 0 6 3
+click 0 6 3
+finish [file join $fixture selection] "[file join $fixture zz-result.txt]\n"
+start $fixture $dirtree
+send -- q
+finish [file join $fixture selection] ""
+start $fixture $dirtree
+click 2 6 2
+frame_with "Return this path"
+send -- "\033\[A\r"
+finish [file join $fixture selection] "[file join $fixture aa-dir]\n"
+
+# A menu toggle must persist too; reopen in a fresh process and check it.
+start $fixture $dirtree
+click 2 6 2
+frame_with "Return this path"
+click 0 8 4
+frame_with "nested.txt"
+send -- q
+finish [file join $fixture selection] ""
+start $fixture $dirtree
+click 2 6 2
+frame_with "Return this path"
+click 0 8 5
+frame_with "aa-dir/*"
+send -- q
+finish [file join $fixture selection] ""
+
+# A separate small viewport verifies wheel movement and Escape cleanup.
+cd $fixture
+for {set i 0} {$i < 20} {incr i} {
+    close [open [format "wheel-%02d.txt" $i] w]
+}
+spawn -noecho sh -c {stty rows 8 cols 58; exec "$1" tui >selection} sh $dirtree
+frame_with "wheel-00.txt"
+click 65 10 3
+frame_with "wheel-06.txt"
+send -- "\033"
+finish [file join $fixture selection] ""

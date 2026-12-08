@@ -84,6 +84,7 @@
             printableBinary
             pkgs.bash
             pkgs.file
+            pkgs.expect
             pkgs.perl
             pkgs.ripgrep
             # SCM-priority tests exercise real git and jj working copies.

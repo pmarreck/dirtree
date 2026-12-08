@@ -1254,6 +1254,7 @@ Examples:
   dirtree close vendor          # Collapse a directory (persisted)
   dirtree --hide '/\.log$/'     # Hide files matching a regex
   dirtree --only src            # Focus on one subtree, hide siblings
+  dirtree tui
   dirtree --tiefe 2             # Localized switch names also work
 EOF
 )

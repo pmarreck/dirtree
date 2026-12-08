@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -uo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+export DIRTREE_BIN=${DIRTREE_BIN:-"$root/zig-out/bin/dirtree"}
+errors=0
+bash "$root/tests/dirtree_test" || errors=1
+bash "$root/tests/tui_integration" || errors=1
+exit "$errors"

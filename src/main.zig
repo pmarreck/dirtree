@@ -14,6 +14,8 @@ const threshold_writer = @import("threshold_writer.zig");
 const html_render = @import("html_render.zig");
 const html_font = @import("html_font.zig");
 const provenance = @import("view_provenance.zig");
+const tui = @import("tui.zig");
+const tui_words = @import("tui_words.zig");
 
 pub const SortMode = enum {
 	modified,
@@ -148,6 +150,8 @@ pub const OrphanArgs = struct {
 
 /// Result of argument parsing - either a config or an early exit.
 pub const ParseResult = union(enum) {
+	tui: CliConfig,
+	tui_usage: bool,
 	config: CliConfig,
 	annotate: AnnotateArgs,
 	orphaned_notes: OrphanArgs,
@@ -550,6 +554,7 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 	if (helpRequested(args)) {
 		const candidate = subcommandIndex(args);
 		if (candidate < args.len) {
+			if (std.mem.eql(u8, args[candidate], "tui")) return .{ .tui_usage = true };
 			if (viewCommand(args[candidate])) |command| return .{ .view_usage = .{ .verb = command.verb, .help = true } };
 		}
 		if (subcommandVerb(args)) |verb| {
@@ -561,6 +566,11 @@ pub fn parseArgs(allocator: std.mem.Allocator, raw_args: []const [:0]const u8) P
 	// Subcommand: annotate / note (and localized variants). The verb is the
 	// first operand; a single leading `--lang CODE` may precede it (v1).
 	const sub_idx = subcommandIndex(args);
+	if (sub_idx < args.len and std.mem.eql(u8, args[sub_idx], "tui")) {
+		if (args.len != sub_idx + 1) return .{ .tui_usage = false };
+		config_owned = false;
+		return .{ .tui = config };
+	}
 	if (sub_idx < args.len) {
 		if (i18n.matchLongFlag(args[sub_idx])) |maybe_arg| {
 			if (maybe_arg == .annotate) {
@@ -1410,6 +1420,7 @@ pub fn printHelp(writer: anytype) !void {
 	try writeExample(writer, "dirtree close vendor", s.help_example_close_comment);
 	try writeExample(writer, "dirtree --hide '/\\.log$/'", s.help_example_hide_comment);
 	try writeExample(writer, "dirtree --only src", s.help_example_only_comment);
+	try writer.writeAll("  " ++ tui.usage ++ "\n");
 	{
 		const dep = i18n.localizedFlagName(.depth);
 		const showcase = if (std.mem.eql(u8, dep, "--depth")) "--tiefe" else dep;
@@ -1505,6 +1516,32 @@ pub fn main(init: std.process.Init) !u8 {
 	const result = parseArgs(allocator, expanded_args);
 
 	switch (result) {
+		.tui_usage => |help| {
+			const writer = if (help) stdout else stderr;
+			try writer.writeAll(tui.usage ++ "\n");
+			try writer.flush();
+			return if (help) 0 else 2;
+		},
+		.tui => |value| {
+			var cfg = value;
+			defer cfg.deinit(allocator);
+			const root = try resolveAbsDir(allocator, ".");
+			defer allocator.free(root);
+			// Snapshot arenas must reclaim memory between interactions.
+			const a = std.heap.page_allocator;
+			const path = tui.run(a, io, root, &cfg, saveTuiEdit) catch |err| {
+				var message: [768]u8 = undefined;
+				try stderr.print("{s}\n", .{tui_words.errorText(&message, .terminal_error, err)});
+				try stderr.flush();
+				return 1;
+			};
+			if (path) |selected| {
+				defer a.free(selected);
+				try stdout.print("{s}\n", .{selected});
+				try stdout.flush();
+			}
+			return 0;
+		},
 		.help => {
 			try printHelp(stdout);
 			try stdout.flush();
@@ -2216,6 +2253,10 @@ fn stateTempPathFor(allocator: std.mem.Allocator, state_path: []const u8, proces
 	return std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ state_path, process_id });
 }
 
+fn processId() u32 {
+	return if (@import("builtin").os.tag == .windows) std.os.windows.GetCurrentProcessId() else @intCast(std.c.getpid());
+}
+
 /// Persist the current state to a .dirtree-state file.
 fn persistState(
 	allocator: std.mem.Allocator,
@@ -2317,7 +2358,7 @@ fn persistState(
 	}
 
 	// Write to temp file then rename (atomic)
-	const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
+	const tmp_path = try stateTempPathFor(allocator, state_path, processId());
 	defer allocator.free(tmp_path);
 
 	{
@@ -2330,6 +2371,19 @@ fn persistState(
 	}
 
 	try std.Io.Dir.cwd().rename(tmp_path, std.Io.Dir.cwd(), state_path, io);
+}
+
+fn saveTuiEdit(a: std.mem.Allocator, root: []const u8, edit: tui.Edit, path: []const u8) anyerror!void {
+	try tui.checkLiteral(a, path);
+	var cfg = CliConfig{};
+	defer cfg.deinit(a);
+	const list = switch (edit) {
+		.open => &cfg.open_literals,
+		.close => &cfg.close_literals,
+		.hide => &cfg.hide_literals,
+	};
+	try list.append(a, path);
+	try persistState(a, root, &cfg);
 }
 /// Remove entries from a list that match a given value.
 /// Uses swapRemove instead of orderedRemove to avoid O(n) shifts per removal.
@@ -2480,7 +2534,7 @@ fn runOrphanedNotes(
 		const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
 		defer allocator.free(state_path);
 		const io = runtime.io();
-		const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
+		const tmp_path = try stateTempPathFor(allocator, state_path, processId());
 		defer allocator.free(tmp_path);
 		{
 			const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
@@ -2577,7 +2631,7 @@ fn persistAnnotation(
 	try sf.annotate_entries.append(allocator, .{ .path = path_owned, .description = desc_owned });
 
 	// Write atomically via temp file + rename
-	const tmp_path = try stateTempPathFor(allocator, state_path, @intCast(std.c.getpid()));
+	const tmp_path = try stateTempPathFor(allocator, state_path, processId());
 	defer allocator.free(tmp_path);
 
 	{
