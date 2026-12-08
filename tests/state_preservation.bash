@@ -32,7 +32,9 @@ check_state_preservation() (
 	cd .. || return 1
 	"$DIRTREE_BIN" depth=3 > ../stdout 2> ../stderr || return 1
 	rg -qx 'depth=3' .dirtree-state || return 1
-	sed -n '/^annotate=\[/,/^\]/p' ../before > ../before-notes || return 1
+	# Old files can have a space after an empty value. Preserve the entry
+	# while checking that the rewrite emits it without that space.
+	sed -n '/^annotate=\[/,/^\]/{s/^\([[:blank:]]*tombstone\.txt =\) $/\1/;p;}' ../before > ../before-notes || return 1
 	sed -n '/^annotate=\[/,/^\]/p' .dirtree-state > ../saved-notes || return 1
 	cmp ../before-notes ../saved-notes || return 1
 	rg -qx 'future_setting=keep this' .dirtree-state || return 1

@@ -589,7 +589,8 @@ pub fn writeStateFile(state: *const StateFile, writer: anytype) !void {
 		// shape than StateEntry and doesn't need the wrapped-key comparison logic.
 		std.mem.sort(AnnotateEntry, state.annotate_entries.items, {}, annotateLessThan);
 		for (state.annotate_entries.items) |entry| {
-			try writer.print("\t{s} = {s}\n", .{ entry.path, entry.description });
+			const spacing: []const u8 = if (entry.description.len == 0) "" else " ";
+			try writer.print("\t{s} ={s}{s}\n", .{ entry.path, spacing, entry.description });
 		}
 		try writer.print("]\n", .{});
 		wrote_block = true;
@@ -1447,5 +1448,5 @@ test "writeStateFile: annotate preserves empty description" {
 	var fbs = std.Io.Writer.fixed(&buf);
 	try writeStateFile(&sf, &fbs);
 	const output = fbs.buffered();
-	try std.testing.expect(std.mem.indexOf(u8, output, "\tsrc/dead.zig = \n") != null);
+	try std.testing.expect(std.mem.indexOf(u8, output, "\tsrc/dead.zig =\n") != null);
 }

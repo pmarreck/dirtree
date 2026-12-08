@@ -4023,8 +4023,8 @@ test_annotate_empty_clears_local_entry() {
 	path=$(fixture_simple_tree)
 	(cd "$path" && "$DIRTREE_BIN" annotate src/file.txt "Original") >/dev/null 2>&1
 	(cd "$path" && "$DIRTREE_BIN" annotate src/file.txt "") >/dev/null 2>&1
-	# The entry should still exist but with empty description (tombstone)
-	if ! rg -q '^\tsrc/file\.txt = $' "$path/.dirtree-state"; then
+	# Preserve the empty annotation without writing trailing whitespace.
+	if ! rg -q '^\tsrc/file\.txt =$' "$path/.dirtree-state"; then
 		echo "expected empty annotation entry, got:" >&2
 		cat "$path/.dirtree-state" >&2
 		return 1
