@@ -2557,10 +2557,11 @@ const OrphanedNote = struct {
 };
 
 /// Parse abs_dir/.dirtree-state and append to `orphans_out` the indices of
-/// annotate_entries that are orphaned: a real (non-tombstone) note whose target
-/// path no longer exists on disk. Current-directory scope only — does not walk
-/// the inheritance chain. On success `sf_out.*` owns the parsed StateFile and the
-/// caller must deinit it.
+/// annotate_entries that are orphaned: a note or an empty tombstone whose target
+/// path no longer exists on disk. A tombstone for a path that still exists stays,
+/// so it can keep suppressing an inherited parent note. Current-directory scope
+/// only — does not walk the inheritance chain. On success `sf_out.*` owns the
+/// parsed StateFile and the caller must deinit it.
 fn scanOrphanedNotes(
 	allocator: std.mem.Allocator,
 	abs_dir: []const u8,
@@ -2581,7 +2582,6 @@ fn scanOrphanedNotes(
 	errdefer sf.deinit();
 
 	for (sf.annotate_entries.items, 0..) |entry, idx| {
-		if (entry.description.len == 0) continue; // tombstone, not a user-facing note
 		const full = try std.fs.path.join(allocator, &.{ abs_dir, entry.path });
 		defer allocator.free(full);
 		_ = std.Io.Dir.cwd().statFile(io, full, .{}) catch {

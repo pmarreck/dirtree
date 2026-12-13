@@ -4867,6 +4867,42 @@ test_purge_orphaned_notes_subcommand() {
 	fi
 }
 
+test_orphaned_empty_note_is_listed_and_purged() {
+	local workspace target out=""
+	workspace=$(new_tmpdir)
+	target="$workspace/on-empty-orphan"
+	mkdir -p "$target"
+	touch "$target/gone.txt" "$target/live.txt"
+	(cd "$target" && "$DIRTREE_BIN" note gone.txt "old note") >/dev/null 2>&1
+	(cd "$target" && "$DIRTREE_BIN" note gone.txt "") >/dev/null 2>&1
+	(cd "$target" && "$DIRTREE_BIN" note live.txt "") >/dev/null 2>&1
+	rm -f "${target:?}/gone.txt"
+	out=$(cd "$target" && "$DIRTREE_BIN" orphaned-notes 2>/dev/null)
+	if [[ "$out" != *"gone.txt"* ]]; then
+		echo "expected gone.txt tombstone in orphaned-notes; got: $out" >&2
+		return 1
+	fi
+	if [[ "$out" == *"live.txt"* ]]; then
+		echo "live.txt tombstone must stay; the file still exists; got: $out" >&2
+		return 1
+	fi
+	out=$(cd "$target" && "$DIRTREE_BIN" purge-orphaned-notes 2>/dev/null)
+	if [[ "$out" != *"gone.txt"* ]]; then
+		echo "expected purge to report gone.txt; got: $out" >&2
+		return 1
+	fi
+	if rg -q 'gone\.txt' "$target/.dirtree-state"; then
+		echo "gone.txt tombstone should have been purged" >&2
+		cat "$target/.dirtree-state" >&2
+		return 1
+	fi
+	if ! rg -q 'live\.txt =' "$target/.dirtree-state"; then
+		echo "live.txt tombstone should remain" >&2
+		cat "$target/.dirtree-state" >&2
+		return 1
+	fi
+}
+
 test_orphaned_note_warning() {
 	local workspace target stdout_pb="" stderr_pb="" rc=0 stderr_plain
 	workspace=$(new_tmpdir)
@@ -5448,6 +5484,8 @@ run_all_tests() {
 		test_orphaned_notes_subcommand_lists
 	run_test "purge-orphaned-notes subcommand removes orphans" \
 		test_purge_orphaned_notes_subcommand
+	run_test "orphaned empty note is listed and purged" \
+		test_orphaned_empty_note_is_listed_and_purged
 	run_test "--version prints semver" \
 		test_version_flag_prints_semver
 	run_test "--version-check failure path writes cache" \
