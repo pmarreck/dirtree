@@ -43,6 +43,6 @@ annotate=[
 	src/state.zig = .dirtree-state parse/serialize, inheritance chain, parseBool truthy parser
 	src/threshold_writer.zig = Streaming Writer that buffers to a line threshold then warns+flushes+streams (single-walk large-output warning)
 	src/tree_render.zig = Pure terminal/HTML tree rendering; resolves CLI/state/TTY decoration precedence and color overrides
-	src/view_provenance.zig = Records applied inherited rules and formats their source for the stderr footer
 	src/update_check.zig = Background newer-release check + cache; Windows cachePath fallbacks
+	src/view_provenance.zig = Records applied inherited rules and formats their source for the stderr footer
 ]
