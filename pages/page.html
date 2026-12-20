@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>dirtree · Explore a project tree</title>
-<meta name="description" content="Open a build folder, hide assets and change depth in a real dirtree example. Copy the commands to share your own annotated tree.">
+<meta name="description" content="Fold build output, hide .git and annotate a sample project with dirtree. Copy the commands to share your own annotated tree.">
 <link rel="canonical" href="https://pmarreck.github.io/dirtree/README.html">
 <link rel="icon" href="icon.png" type="image/png">
 <link rel="icon" href="data:image/svg+xml,@@ICON@@" type="image/svg+xml">
@@ -44,17 +44,17 @@
 </div>
 <section id="demo" aria-label="Interactive directory tree">
 <div class="console">
-<div class="bar"><strong>~/orbit</strong><span>stdout</span></div>
-<div class="screen">
-<pre id="tree" aria-live="polite">@@TREE@@</pre>
-<div id="tty" hidden inert aria-hidden="true"></div>
-</div>
+<div class="bar"><strong>~/orbit</strong><button hidden id="help" type="button">--help</button><span id="count">stdout</span></div>
 <form hidden id="prompt">
-<label for="cmd">$ dirtree</label>
-<input id="cmd" maxlength="100" spellcheck="false" autocapitalize="none" autocomplete="off" aria-label="Temporary options" aria-describedby="hint">
+<label for="cmd">$</label>
+<input id="cmd" maxlength="256" spellcheck="false" autocapitalize="none" autocomplete="off" aria-label="Dirtree command or options" aria-describedby="hint">
 <button>Run</button>
 </form>
 <p id="error" role="alert"></p>
+<div class="screen" tabindex="0" role="region" aria-label="Scrollable command output">
+<pre id="tree" aria-live="polite">@@TREE@@</pre>
+<div id="tty" hidden inert aria-hidden="true"></div>
+</div>
 </div>
 <div class="options">
 <div class="bar"><h2>Shape the tree</h2><button id="reset" hidden>Reset ↺</button></div>
@@ -63,24 +63,39 @@
 <legend>Depth</legend>
 <label><input type="radio" name="depth" value="1">1</label>
 <label><input type="radio" name="depth" value="2">2</label>
-<label><input type="radio" name="depth" value="3" checked>3</label>
+<label><input type="radio" name="depth" value="3">3</label>
+<label><input type="radio" name="depth" value="4" checked>4</label>
 </fieldset>
-<label><input type="checkbox" value="--open build">Open build</label>
+<fieldset>
+<legend>.git</legend>
+<label><input type="radio" name=".git" value="--close" checked>Closed</label>
+<label><input type="radio" name=".git" value="--open">Open</label>
+<label><input type="radio" name=".git" value="--hide">Hidden</label>
+</fieldset>
+<fieldset>
+<legend>build</legend>
+<label><input type="radio" name="build" value="--close" checked>Closed</label>
+<label><input type="radio" name="build" value="--open">Open</label>
+<label><input type="radio" name="build" value="--hide">Hidden</label>
+</fieldset>
 <label><input type="checkbox" value="--hide assets">Hide assets</label>
 <label><input type="checkbox" value="--no-notes">Hide notes</label>
 <label><input type="checkbox" value="--no-color">No color</label>
-<p id="hint">Try Open build, then depth 2. Or type flags after <code>$ dirtree</code> and press Enter, e.g. <code>--depth 2 --open build</code>.</p>
+<p id="hint">Type a command or just the flags, then press Enter. Try:</p>
+<button id="try-note" type="button">dirtree note README.md 'The README'</button>
+<p class="fine">Notes and saved rules stay until Reset or reload. Use empty quotes to clear a note.</p>
 </div>
 <p id="status">Static example. An asterisk means a collapsed directory.</p>
 </div>
 </section>
-<p class="caption">Real stdout captured from the native CLI at build time on a sample project. Only the listed flags work. No shell, uploads or saved changes.</p>
+<p class="caption">Tree views and help come from the native CLI. The demo keeps notes and saved rules in memory until Reset or reload. No shell, uploads or browser storage.</p>
 <section id="guide">
 <div class="bar"><h2>Recreate this view</h2><button hidden id="copy">Copy commands</button></div>
-<p>The first two commands save the fold and note. The last lists the tree with your temporary options.</p>
+<p>The first commands save the folds and notes. The last lists the tree with your temporary options.</p>
 <pre id="commands">@@EXAMPLE@@</pre>
-<details><summary>Which flags can I type?</summary>
-<p>Use <code>--depth 1</code>, <code>--depth 2</code> or <code>--depth 3</code>, plus any combination of <code>--open build</code>, <code>--hide assets</code>, <code>--no-notes</code> and <code>--no-color</code>. Clear the prompt and press Enter to reset. The example is three levels deep. The other listing flags are fixed as shown above.</p></details>
+<details><summary>Which commands can I type?</summary>
+<p id="supported">Demo commands: use --depth 1 through 4, --open or --close for .git and build, --show or --hide for those folders and assets, --no-notes and --no-color. Try dirtree --hide .git build. Drop the dashes on open, close, show or hide to save a rule. Use note PATH 'text' or annotate PATH 'text' to edit a note. Run dirtree to see your saved view.</p>
+<p>Use <code>--help</code> to read the full native CLI reference. Only the commands above work in the demo. The other listing flags are fixed as shown.</p></details>
 @@GUIDE@@
 <details><summary>Terminal and licenses</summary>
 <p><a href="https://github.com/coder/ghostty-web">ghostty-web</a> runs the Ghostty terminal parser in WebAssembly. Fonts come from your device.</p>
@@ -91,6 +106,8 @@
 </main>
 <footer><a href="https://github.com/pmarreck/dirtree#download">Get dirtree ↗</a><a href="#top">Back to top ↑</a></footer>
 <script type="application/json" id="views">@@VIEWS@@</script>
+<script type="application/json" id="native-help">@@HELP@@</script>
+<script id="model">@@MODEL@@</script>
 <script>@@GHOSTTY@@</script>
 <script>
 'use strict'

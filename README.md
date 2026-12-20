@@ -3,18 +3,18 @@
 
 **Show teammates where the code lives without making them sift through build output.**
 Use the `dirtree` CLI or interactive TUI to collapse directories, hide clutter
-and annotate paths. Share the view in `.dirtree-state`. Here’s how to fold
-the build directory and point a new contributor straight to the orbital math.
+and annotate paths. Share the view in `.dirtree-state`. Fold `.git` and `build`,
+then point a new contributor straight to the orbital math.
 
 ```sh
-dirtree close build
+dirtree close .git build
 dirtree annotate src/orbit.zig "Orbital mechanics"
 dirtree --sort alpha --asc --no-icons --decorated --no-hyperlinks
 ```
 
-![The orbit project with build collapsed and src/orbit.zig labeled Orbital mechanics](assets/images/overview.png)
+![A smaller orbit example with build collapsed and src/orbit.zig labeled Orbital mechanics](assets/images/overview.png)
 
-[Try this tree in your browser](https://pmarreck.github.io/dirtree/README.html). Open `build`, change the depth, hide assets and copy the commands.
+[Try a larger tree in your browser](https://pmarreck.github.io/dirtree/README.html). Hide `.git`, open `build`, or run `dirtree note README.md 'The README'`. Demo notes last until Reset or reload.
 
 <details>
 <summary>Compare open, closed and annotated views</summary>
@@ -265,7 +265,7 @@ Run all tests (Zig unit tests, Bash integration tests, and build-tooling checks)
 
 The suite covers CLI flags, persistence, migration, SCM overrides, hidden summaries, TUI input and the simple and decorated output modes.
 
-It also builds the interactive README and checks all 48 example listings.
+It also builds the interactive README and checks all 288 example listings.
 To preview it, run `nix build .#pages -o .pages-site` and open
 `.pages-site/README.html`. With Node.js and Chromium on your PATH, run
 `node tests/pages-browser.mjs` to exercise the controls and fallbacks.

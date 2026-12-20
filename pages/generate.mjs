@@ -7,7 +7,7 @@ const [, , source, destination] = process.argv
 const md = readFileSync(source, 'utf8')
 const [, lead, example] = md.match(/\n\n(\*\*Show [^]*?)\n\n```sh\n([^]*?)\n```/)
 const details = md.split('### Interactive tree\n')[1].split('### Mode environment variables')[0]
-const views = capture(example)
+const {views, help} = capture(example)
 
 // @big_o {"function":"generate.markdown","id":"readme_sections","n":"bytes of flat README prose","work":"text processed","model":"O(n)"}
 function markdown(input) {
@@ -33,6 +33,7 @@ function asset(path) {
 const fields = {
   LEAD: markdown(lead), EXAMPLE: escape(example), GUIDE: markdown('### Interactive tree\n' + details),
   TREE: escape(stripVTControlCharacters(views[''])), VIEWS: json(views),
+  HELP: json(stripVTControlCharacters(help)), MODEL: asset('model.js'),
   FRONT: json({schema:1, kind:'guide', title:'dirtree', language:'en', sources:['README.md'], demo:'orbit'}),
   ICON: encodeURIComponent(asset('icon.svg')),
   STYLE: asset('style.css'), TERMINAL: asset('terminal.js'), CONTROLS: asset('controls.js'),
