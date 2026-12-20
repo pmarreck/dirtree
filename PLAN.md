@@ -14,8 +14,8 @@ in `docs/plan_context/`.
 - [ ] Verify the TUI on a native Windows console, including mouse delivery and terminal restoration. (context: docs/plan_context/tui.md, id: 01a253b0d3e877938bc5fb1d7e9dc4df, blocker: native Windows console needed)
 - [x] Write empty annotations without trailing whitespace. (commit: a31893d, impact: 5, exposure: 5, upfront: 1, carrying: 1, id: 01a293cede8d795c869e38e7282d295a, done: 2026-12-20T09:15:38.503048399-05:00)
 - [x] List and purge orphaned annotation tombstones, retaining live ones. (commit: 4eaa896, impact: 5, exposure: 5, upfront: 2, carrying: 1, id: 01a293cee1ff7d5ea84114fa91b7a49b, done: 2026-12-20T09:15:39.193576003-05:00)
-- [x] Check legacy state, stable listings and traversal costs; correct the migration instructions. (impact: 5, exposure: 10, upfront: 2, carrying: 1, id: 01a293cee5477996804f2971fcdab27e, done: 2026-12-20T09:16:26.840659671-05:00)
-- [ ] Publish a tested interactive README with native tree output and a static fallback. (impact: 5, exposure: 10, upfront: 5, carrying: 2, id: 01a293cee78e75d7b80a6b7040327755)
+- [x] Check legacy state, stable listings and traversal costs; correct the migration instructions. (impact: 5, exposure: 10, upfront: 2, carrying: 1, id: 01a293cee5477996804f2971fcdab27e, done: 2026-12-20T09:16:26.840659671-05:00, commit: 4e93a41)
+- [x] Publish the interactive README with 48 native listings and verify desktop, narrow and fallback views on Pages. (impact: 5, exposure: 10, upfront: 5, carrying: 2, id: 01a293cee78e75d7b80a6b7040327755, commit: 99df76d, done: 2026-12-20T09:38:00.394261185-05:00)
 
 ## Deferred review
 
