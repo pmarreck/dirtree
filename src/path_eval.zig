@@ -1,4 +1,5 @@
 const std = @import("std");
+const settings = @import("settings.zig");
 const state_mod = @import("state.zig");
 const regex_lib = @import("pcre2.zig");
 const regex_mod = @import("regex.zig");
@@ -513,10 +514,10 @@ pub fn buildEffectiveState(allocator: std.mem.Allocator, abs_dir: []const u8) !E
 	defer inherited.deinit();
 
 	// Collect parent directories that have .dirtree-state files
-	var state_dirs: std.ArrayListUnmanaged([]const u8) = .empty;
+	var state_paths: std.ArrayListUnmanaged([]const u8) = .empty;
 	defer {
-		for (state_dirs.items) |s| allocator.free(s);
-		state_dirs.deinit(allocator);
+		for (state_paths.items) |s| allocator.free(s);
+		state_paths.deinit(allocator);
 	}
 
 	var cursor = try allocator.dupe(u8, abs_dir);
@@ -524,17 +525,7 @@ pub fn buildEffectiveState(allocator: std.mem.Allocator, abs_dir: []const u8) !E
 
 	// Walk up to root collecting directories with state files
 	while (true) {
-		const state_path = try std.fs.path.join(allocator, &.{ cursor, ".dirtree-state" });
-		defer allocator.free(state_path);
-
-		const exists = blk: {
-			std.Io.Dir.cwd().access(runtime.io(), state_path, .{}) catch break :blk false;
-			break :blk true;
-		};
-
-		if (exists) {
-			try state_dirs.append(allocator, try allocator.dupe(u8, cursor));
-		}
+		if (try settings.resolve(allocator, cursor)) |path| try state_paths.append(allocator, path);
 
 		// Check if we've reached the root
 		if (std.mem.eql(u8, cursor, "/")) break;
@@ -546,42 +537,8 @@ pub fn buildEffectiveState(allocator: std.mem.Allocator, abs_dir: []const u8) !E
 		allocator.free(old_cursor);
 	}
 
-	// Read state files from root to target (reverse order)
-	// Skip the target directory itself (that becomes the "local" state)
-	var i: usize = state_dirs.items.len;
-	while (i > 0) {
-		i -= 1;
-		const dir = state_dirs.items[i];
-		if (std.mem.eql(u8, dir, abs_dir)) continue;
-
-		const state_path = try std.fs.path.join(allocator, &.{ dir, ".dirtree-state" });
-		defer allocator.free(state_path);
-
-		const content = std.Io.Dir.cwd().readFileAlloc(runtime.io(), state_path, allocator, .limited(1024 * 1024)) catch continue;
-		defer allocator.free(content);
-
-		var sf = try state_mod.parseStateFile(allocator, content);
-		defer sf.deinit();
-
-		try inherited.mergeFrom(&sf, state_dirs.items[i]);
-	}
-
-	// Read the target directory's own state file
 	var local_state: ?state_mod.StateFile = null;
-	defer {
-		if (local_state) |*ls| ls.deinit();
-	}
-
-	{
-		const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
-		defer allocator.free(state_path);
-
-		const content = std.Io.Dir.cwd().readFileAlloc(runtime.io(), state_path, allocator, .limited(1024 * 1024)) catch null;
-		if (content) |c| {
-			defer allocator.free(c);
-			local_state = state_mod.parseStateFile(allocator, c) catch null;
-		}
-	}
+	defer if (local_state) |*ls| ls.deinit();
 
 	// ── Build annotations map (gitignore-style inheritance) ──
 	// Step 1: accumulate (absolute_path → description) across the chain.
@@ -595,20 +552,16 @@ pub fn buildEffectiveState(allocator: std.mem.Allocator, abs_dir: []const u8) !E
 		owned_strings.deinit(allocator);
 	}
 
-	// Re-walk state_dirs in root→target order (state_dirs is reverse-sorted: index 0 is target).
-	// We need to re-read each ancestor's annotate entries.
-	var ai: usize = state_dirs.items.len;
+	// Read each file once, root first. Retain its full name for provenance.
+	var ai: usize = state_paths.items.len;
 	while (ai > 0) {
 		ai -= 1;
-		const dir = state_dirs.items[ai];
-		const sp = try std.fs.path.join(allocator, &.{ dir, ".dirtree-state" });
-		defer allocator.free(sp);
-
-		const content = std.Io.Dir.cwd().readFileAlloc(runtime.io(), sp, allocator, .limited(1024 * 1024)) catch continue;
-		defer allocator.free(content);
-
-		var sf = state_mod.parseStateFile(allocator, content) catch continue;
-		defer sf.deinit();
+		const path = state_paths.items[ai];
+		const dir = std.fs.path.dirname(path).?;
+		var sf = try settings.load(allocator, path);
+		const local = std.mem.eql(u8, dir, abs_dir);
+		defer if (!local) sf.deinit();
+		if (local) local_state = sf else try inherited.mergeFrom(&sf, path);
 
 		for (sf.annotate_entries.items) |entry| {
 			const abs_path = blk: {
@@ -1030,23 +983,25 @@ fn rebuildEffectiveState(
 	}
 
 	// Auto-hide .dirtree-state unless explicitly shown
-	const state_file_name = ".dirtree-state";
-	var show_state_visible = false;
-	if (effective.show_literals.contains(state_file_name)) {
-		show_state_visible = true;
-	} else {
-		var iter = show_regex_map.iterator();
-		while (iter.next()) |entry| {
-			const pattern = entry.key_ptr.*;
-			const info = entry.value_ptr.*;
-			if (try regexMatchesString(allocator, pattern, info.negated, state_file_name)) {
-				show_state_visible = true;
-				break;
+	inline for (.{ settings.legacy, settings.current }) |state_file_name| {
+		var show_state_visible = false;
+		if (effective.show_literals.contains(state_file_name)) {
+			show_state_visible = true;
+		} else {
+			var iter = show_regex_map.iterator();
+			while (iter.next()) |entry| {
+				const pattern = entry.key_ptr.*;
+				const info = entry.value_ptr.*;
+				if (try regexMatchesString(allocator, pattern, info.negated, state_file_name)) {
+					show_state_visible = true;
+					break;
+				}
 			}
 		}
-	}
-	if (!show_state_visible) {
-		try hide_regex_map.put(allocator, "^\\.dirtree-state$", .{ .negated = false, .original_pattern = "^\\.dirtree-state$", .kind = .regex });
+		if (!show_state_visible) {
+			const pattern = if (state_file_name.len == settings.legacy.len) "^\\.dirtree-state$" else "^\\.dirtree-state\\.pb\\.json$";
+			try hide_regex_map.put(allocator, pattern, .{ .negated = false, .original_pattern = pattern, .kind = .regex });
+		}
 	}
 
 	// Compile all regexes

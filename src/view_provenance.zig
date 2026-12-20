@@ -38,8 +38,7 @@ pub const AppliedRules = struct {
 };
 
 pub fn writeSetting(writer: anytype, source: []const u8, key: []const u8, value: anytype) !void {
-	const separator: []const u8 = if (source.len > 0 and std.fs.path.isSep(source[source.len - 1])) "" else &.{std.fs.path.sep};
-	try writer.print("{s} {s}{s}.dirtree-state: {s}=", .{ i18n.tr().inherited_from, source, separator, key });
+	try writer.print("{s} {s}: {s}=", .{ i18n.tr().inherited_from, source, key });
 	if (@TypeOf(value) == []const u8)
 		try writer.print("{s}\n", .{value})
 	else
@@ -47,6 +46,6 @@ pub fn writeSetting(writer: anytype, source: []const u8, key: []const u8, value:
 }
 
 pub fn writeAdvice(writer: anytype, suggest_depth: bool) !void {
-	try writer.print("{s} .dirtree-state.\n", .{i18n.tr().inherited_override});
+	try writer.print("{s} .dirtree-state.pb.json.\n", .{i18n.tr().inherited_override});
 	if (suggest_depth) try writer.writeAll("  dirtree depth N\n");
 }

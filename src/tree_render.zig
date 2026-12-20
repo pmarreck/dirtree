@@ -723,7 +723,7 @@ fn collectVisible(
 
 		if (eval_result.is_hidden) {
 			// Don't count .dirtree-state in hidden totals (silently excluded)
-			if (!std.mem.eql(u8, entry.name, ".dirtree-state")) {
+			if (!std.mem.eql(u8, entry.name, ".dirtree-state") and !std.mem.eql(u8, entry.name, ".dirtree-state.pb.json")) {
 				if (entry.kind == .directory) {
 					stats.hidden_dirs += 1;
 				} else {

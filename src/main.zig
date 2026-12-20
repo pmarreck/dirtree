@@ -1,6 +1,7 @@
 const std = @import("std");
 const regex = @import("regex.zig");
 const regex_lib = @import("pcre2.zig");
+const settings = @import("settings.zig");
 const state_mod = @import("state.zig");
 const path_eval = @import("path_eval.zig");
 const scm_mod = @import("scm.zig");
@@ -1440,7 +1441,7 @@ pub fn printSubcommandHelp(writer: anytype, verb: i18n.CliArg) !void {
 	const body = i18n.extractSubcommandHelp(s.help_subcommands, @tagName(verb)) orelse {
 		return printHelp(writer);
 	};
-	try writer.writeAll(body);
+	try writeSettingsText(writer, body);
 }
 
 /// Write `bytes` to `path` (create/truncate). Works for absolute or relative
@@ -1554,7 +1555,7 @@ pub fn main(init: std.process.Init) !u8 {
 		},
 		.about => {
 			const s = i18n.tr();
-			try stdout.writeAll(s.about_text);
+			try writeSettingsText(stdout, s.about_text);
 			try stdout.writeAll("\n");
 			try stdout.flush();
 			return 0;
@@ -1699,9 +1700,10 @@ pub fn main(init: std.process.Init) !u8 {
 			defer priority.deinit();
 
 			// Build effective state from state chain
-			var effective = path_eval.buildEffectiveState(allocator, abs_dir) catch blk: {
-				// If state loading fails, use empty state
-				break :blk path_eval.EffectiveState{ .allocator = allocator };
+			var effective = path_eval.buildEffectiveState(allocator, abs_dir) catch |err| {
+				try stderr.print("{s}: {s}\n", .{ settings.current, @errorName(err) });
+				try stderr.flush();
+				return 1;
 			};
 			defer effective.deinit();
 
@@ -2247,10 +2249,14 @@ fn findMatchingEntry(
 	return null;
 }
 
-/// Give each state writer its own temporary pathname so concurrent dirtree
-/// processes cannot truncate or rename one another's buffered state.
-fn stateTempPathFor(allocator: std.mem.Allocator, state_path: []const u8, process_id: u32) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ state_path, process_id });
+// @big_o {"function":"main.writeSettingsText","id":"settings_help","n":"localized bytes","work":"bytes written","model":"O(n)"}
+fn writeSettingsText(out: anytype, input: []const u8) !void {
+	var parts = std.mem.splitSequence(u8, input, settings.legacy);
+	try out.writeAll(parts.first());
+	while (parts.next()) |part| {
+		try out.writeAll(if (settings.compatibility()) settings.legacy else settings.current);
+		try out.writeAll(part);
+	}
 }
 
 fn processId() u32 {
@@ -2263,23 +2269,7 @@ fn persistState(
 	abs_dir: []const u8,
 	cfg: *const CliConfig,
 ) !void {
-	// Read the existing local state file (if any)
-	const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
-	defer allocator.free(state_path);
-
-	const io = runtime.io();
-	var sf: state_mod.StateFile = blk: {
-		const content = std.Io.Dir.cwd().readFileAlloc(io, state_path, allocator, .limited(1024 * 1024)) catch |err| {
-			switch (err) {
-				error.FileNotFound => {
-					break :blk state_mod.StateFile{ .allocator = allocator };
-				},
-				else => return err,
-			}
-		};
-		defer allocator.free(content);
-		break :blk try state_mod.parseStateFile(allocator, content);
-	};
+	var sf = try settings.local(allocator, abs_dir);
 	defer sf.deinit();
 
 	// Apply the selected saved command to the state file.
@@ -2357,20 +2347,7 @@ fn persistState(
 		}
 	}
 
-	// Write to temp file then rename (atomic)
-	const tmp_path = try stateTempPathFor(allocator, state_path, processId());
-	defer allocator.free(tmp_path);
-
-	{
-		const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
-		defer file.close(io);
-		var buf: [8192]u8 = undefined;
-		var bw = file.writer(io, &buf);
-		try state_mod.writeStateFile(&sf, &bw.interface);
-		try bw.interface.flush();
-	}
-
-	try std.Io.Dir.cwd().rename(tmp_path, std.Io.Dir.cwd(), state_path, io);
+	try settings.save(&sf, abs_dir, processId());
 }
 
 fn saveTuiEdit(a: std.mem.Allocator, root: []const u8, edit: tui.Edit, path: []const u8) anyerror!void {
@@ -2531,20 +2508,7 @@ fn runOrphanedNotes(
 			j -= 1;
 			_ = sf.annotate_entries.swapRemove(orphans.items[j]);
 		}
-		const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
-		defer allocator.free(state_path);
-		const io = runtime.io();
-		const tmp_path = try stateTempPathFor(allocator, state_path, processId());
-		defer allocator.free(tmp_path);
-		{
-			const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
-			defer file.close(io);
-			var buf: [8192]u8 = undefined;
-			var bw = file.writer(io, &buf);
-			try state_mod.writeStateFile(&sf, &bw.interface);
-			try bw.interface.flush();
-		}
-		try std.Io.Dir.cwd().rename(tmp_path, std.Io.Dir.cwd(), state_path, io);
+		try settings.save(&sf, abs_dir, processId());
 	}
 	try stdout.flush();
 	return 0;
@@ -2568,18 +2532,9 @@ fn scanOrphanedNotes(
 	sf_out: *state_mod.StateFile,
 	orphans_out: *std.ArrayListUnmanaged(usize),
 ) !void {
-	const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
-	defer allocator.free(state_path);
-	const io = runtime.io();
-	var sf: state_mod.StateFile = blk: {
-		const content = std.Io.Dir.cwd().readFileAlloc(io, state_path, allocator, .limited(1024 * 1024)) catch |err| switch (err) {
-			error.FileNotFound => break :blk state_mod.StateFile{ .allocator = allocator },
-			else => return err,
-		};
-		defer allocator.free(content);
-		break :blk try state_mod.parseStateFile(allocator, content);
-	};
+	var sf = try settings.local(allocator, abs_dir);
 	errdefer sf.deinit();
+	const io = runtime.io();
 
 	for (sf.annotate_entries.items, 0..) |entry, idx| {
 		const full = try std.fs.path.join(allocator, &.{ abs_dir, entry.path });
@@ -2597,22 +2552,7 @@ fn persistAnnotation(
 	path: []const u8,
 	description: []const u8,
 ) !void {
-	const state_path = try std.fs.path.join(allocator, &.{ abs_dir, ".dirtree-state" });
-	defer allocator.free(state_path);
-
-	const io = runtime.io();
-	var sf: state_mod.StateFile = blk: {
-		const content = std.Io.Dir.cwd().readFileAlloc(io, state_path, allocator, .limited(1024 * 1024)) catch |err| {
-			switch (err) {
-				error.FileNotFound => {
-					break :blk state_mod.StateFile{ .allocator = allocator };
-				},
-				else => return err,
-			}
-		};
-		defer allocator.free(content);
-		break :blk try state_mod.parseStateFile(allocator, content);
-	};
+	var sf = try settings.local(allocator, abs_dir);
 	defer sf.deinit();
 
 	// Remove any existing entry for this path
@@ -2630,28 +2570,15 @@ fn persistAnnotation(
 	const desc_owned = try sf.dupeStr(description);
 	try sf.annotate_entries.append(allocator, .{ .path = path_owned, .description = desc_owned });
 
-	// Write atomically via temp file + rename
-	const tmp_path = try stateTempPathFor(allocator, state_path, processId());
-	defer allocator.free(tmp_path);
-
-	{
-		const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
-		defer file.close(io);
-		var buf: [8192]u8 = undefined;
-		var bw = file.writer(io, &buf);
-		try state_mod.writeStateFile(&sf, &bw.interface);
-		try bw.interface.flush();
-	}
-
-	try std.Io.Dir.cwd().rename(tmp_path, std.Io.Dir.cwd(), state_path, io);
+	try settings.save(&sf, abs_dir, processId());
 }
 
 // Tests
 test "state temp paths are process-specific" {
 	const allocator = std.testing.allocator;
-	const first = try stateTempPathFor(allocator, "/tmp/.dirtree-state", 101);
+	const first = try settings.tempPathFor(allocator, "/tmp/.dirtree-state", 101);
 	defer allocator.free(first);
-	const second = try stateTempPathFor(allocator, "/tmp/.dirtree-state", 202);
+	const second = try settings.tempPathFor(allocator, "/tmp/.dirtree-state", 202);
 	defer allocator.free(second);
 	try std.testing.expect(!std.mem.eql(u8, first, second));
 	try std.testing.expect(std.mem.endsWith(u8, first, ".tmp.101"));

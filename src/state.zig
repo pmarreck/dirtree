@@ -613,13 +613,13 @@ fn sortEntriesForOutput(items: []StateEntry) []StateEntry {
 	return items;
 }
 
-fn entryLessThan(_: void, a: StateEntry, b: StateEntry) bool {
+pub fn entryLessThan(_: void, a: StateEntry, b: StateEntry) bool {
 	// Compare by serialized form: regex entries are wrapped as /pattern/ or !/pattern/
 	// Literals are compared as-is
 	return compareEntrySerialized(a, b);
 }
 
-fn annotateLessThan(_: void, a: AnnotateEntry, b: AnnotateEntry) bool {
+pub fn annotateLessThan(_: void, a: AnnotateEntry, b: AnnotateEntry) bool {
 	return std.mem.lessThan(u8, a.path, b.path);
 }
 

@@ -3,7 +3,7 @@
 
 **Show teammates where the code lives without making them sift through build output.**
 Use the `dirtree` CLI or interactive TUI to collapse directories, hide clutter
-and annotate paths. Share the view in `.dirtree-state`. Fold `.git` and `build`,
+and annotate paths. Share the view in `.dirtree-state.pb.json`. Fold `.git` and `build`,
 then point a new contributor straight to the orbital math.
 
 ```sh
@@ -61,7 +61,7 @@ Bleeding-edge rolling builds from every push to `yolo` are at the [`latest` prer
 
 ## Features
 
-- **Persistent state per directory** via `.dirtree-state` (stored in a concise INI-MA format):
+- **Persistent state per directory** via `.dirtree-state.pb.json` (versioned PB JSON):
   - Default directory state (`opened`/`closed`).
   - Explicit open/close rules.
   - Show/hide filters for literals and regex patterns.
@@ -85,14 +85,14 @@ Bleeding-edge rolling builds from every push to `yolo` are at the [`latest` prer
   - When a Git or Jujutsu repo is detected, paths reported as modified/untracked are forced visible and opened even if state rules would hide them. Because of this, `--hide`-ing a path that's in the current working-copy changeset is a no-op — it stays visible — and the summary reports how many were kept (e.g. `1 file not hidden due to inclusion in the current git/jj changeset`), so the behavior isn't silently surprising. In a colocated repo (both `.git` and `.jj`), **jj's changeset governs**. Set `DIRTREE_SCM_CHANGES_STAY_HIDDEN_OR_CLOSED=1` to opt out.
 - **CLI conveniences**
   - `--open`, `--close`, `--show`, `--hide` accept multiple values and regexes using the `/pattern/` form.
-  - Regex negation composes in two ways that can surprise you: the `!/pattern/` prefix matches the *inverse*, and a leading `(?!...)` lookahead is itself a negation — stacking both (e.g. `--hide '!/^(?!keep).*/'`) double-negates and does the opposite of what it reads like. dirtree prints a one-line note when a `--hide`/`--show` rule uses either form. For "focus on one path," prefer `--only PATH` (one-shot, nothing persisted) or a positive `--show /pattern/`; remember show rules win over hide. When rules get tangled, `.dirtree-state` is plain text you can hand-edit.
+  - Regex negation composes in two ways that can surprise you: the `!/pattern/` prefix matches the *inverse*, and a leading `(?!...)` lookahead is itself a negation — stacking both (e.g. `--hide '!/^(?!keep).*/'`) double-negates and does the opposite of what it reads like. dirtree prints a one-line note when a `--hide`/`--show` rule uses either form. For "focus on one path," prefer `--only PATH` (one-shot, nothing persisted) or a positive `--show /pattern/`; remember show rules win over hide. When rules get tangled, `.dirtree-state.pb.json` is plain text you can hand-edit.
   - `--default opened|closed` sets the starting folder view. Use `--depth N` to limit descent and `--sort` to change ordering.
   - `--test` hook to run the bash test suite.
   - `--no-icons` (current run) and `--no-color` / `--no-hyperlinks` (context-sensitive presentation settings; restore with `--color` / `--hyperlinks`) disable individual decorations when you truly need plain text.
-  - `dirtree annotate PATH "description"` (alias `note`) persists a one-line note about a file or directory; pass an empty string to clear it. Notes display inline next to the entry as a dim `# comment`. Notes are also inherited from parent `.dirtree-state` files, with the closer file overriding.
-  - `dirtree orphaned-notes [DIR]` lists notes in the current directory's `.dirtree-state` whose target paths no longer exist; `dirtree purge-orphaned-notes [DIR]` removes them (reporting each one). After any listing, dirtree also prints a one-line stderr warning when such orphaned notes exist — suppress it for a run with `--no-orphan-warning`.
+  - `dirtree annotate PATH "description"` (alias `note`) persists a one-line note about a file or directory; pass an empty string to clear it. Notes display inline next to the entry as a dim `# comment`. Notes are also inherited from parent `.dirtree-state.pb.json` files, with the closer file overriding.
+  - `dirtree orphaned-notes [DIR]` lists notes in the current directory's `.dirtree-state.pb.json` whose target paths no longer exist; `dirtree purge-orphaned-notes [DIR]` removes them (reporting each one). After any listing, dirtree also prints a one-line stderr warning when such orphaned notes exist — suppress it for a run with `--no-orphan-warning`.
   - Notes are shown by default. Hide them for a run with `--no-notes` (or set `DIRTREE_HIDE_NOTES=1` to hide by default); `--show-notes` forces them back on, overriding the env var. This is display-only and never persisted.
-  - Notes align to a common gutter by default (capped at column 40, tunable per directory by setting `note_column=N` in `.dirtree-state`) so a densely-annotated tree stays readable; a name longer than the cap keeps a single-space margin before its note. Use `--notes inline` for the older ragged placement (`--notes aligned` is the default).
+  - Notes align to a common gutter by default (capped at column 40, tunable per directory by setting `"note_column": N` in `.dirtree-state.pb.json`) so a densely-annotated tree stays readable; a name longer than the cap keeps a single-space margin before its note. Use `--notes inline` for the older ragged placement (`--notes aligned` is the default).
   - `--notes-leader` draws dim middle-dot leaders from each name across to its aligned note, making it easy to follow a row by eye (and, since the leaders sit inside the OSC8 link, the hover-underline traces the same path).
   - If a directory name looks like a flag or a subcommand (e.g. `--config` or `annotate`), force it to be read as the path: `dirtree --path <name>` (alias `-p`), or use the standard end-of-options separator `dirtree -- <name>` — everything after `--` is treated as the path, never as a flag or subcommand (so `dirtree -- --path` even lists a directory literally named `--path`).
 - **Safety niceties**
@@ -195,7 +195,22 @@ your PATH ahead of any legacy `zig-out/bin` entry. `./build --debug` builds a
 separate binary without changing the command on PATH. Windows targets are not
 published by this native Nix wrapper.
 
-Saved commands write `.dirtree-state` in the current directory. Commit or share those files to share your view. Listing the tree never writes settings, regardless of where the output goes.
+Saved commands write `.dirtree-state.pb.json` in the current directory. Commit or share those files to share your view. Listing the tree never writes settings, regardless of where the output goes.
+
+**Migrating an existing tree.** A listing reads the local `.dirtree-state` if no
+`.dirtree-state.pb.json` exists. The next saved command (or `dirtree rewrite-settings`)
+imports that directory only. The original stays untouched as a rollback copy.
+Each ancestor chooses its own file independently. To roll back, move the new file
+aside first. Older binaries cannot see newer edits. Set `DIRTREE_STATE_FORMAT=legacy`
+before saving in an unmigrated directory to keep writing the old format. This
+mode refuses to write over a migrated view.
+
+Version 1 stores typed settings, rule arrays, annotations and legacy passthrough
+lines. Use [pb-json](https://github.com/pmarreck/pb_json) to decode it for
+editing and `pb-json encode --literal-tags` to re-encode literal text.
+Keys are plain JSON. In values, for example, `⧷` means backslash and `ˮ`
+means double quote. Unknown JSON fields, invalid PB text or versions stop the
+save. Correct the file or restore your backup before trying again.
 
 The repo includes `dirtree-state.suggested-default-home-dir`, a sample config you can copy to `$HOME/.dirtree-state` if you want global defaults that apply to every subdirectory beneath your home directory. Feel free to tweak it to match your own "baseline" structure before adopting it.
 
@@ -218,7 +233,7 @@ entries; the ordinary listing keeps its existing SCM behavior.
 
 - Use `--open` (`-o`), `--close` (`-c`), `--show` (`-s`), and `--hide` (`-H`) for one listing. Use `open` (`o`), `close` (`c`), `show` (`s`), and `hide` (`h`) to save rules. Pass one command per invocation. Path commands accept several operands, and `dirtree hide -- -scratch` accepts a path starting with a dash.
 - Use `dirtree depth 3` or `dirtree depth=3` to save depth. Use `--depth 3` or `--depth=3` for one listing. The default depth is 4. Opening a directory still respects the depth limit.
-- Use `dirtree color on`, `dirtree color off`, or `dirtree default opened|closed` to save those preferences. Other saved preferences can be edited in `.dirtree-state`. Run `dirtree rewrite-settings` to rewrite the local state in the current format.
+- Use `dirtree color on`, `dirtree color off`, or `dirtree default opened|closed` to save those preferences. Other saved preferences can be edited in `.dirtree-state.pb.json`. Run `dirtree rewrite-settings` to rewrite the local state in the current format.
 - The retired `--temp`, `--persist`, and `--save` flags return a usage error with replacement commands.
 - `--sort MODE` accepts `modified` (default, newest-first) or `alpha` (lexicographic). Pair it with `--asc` or `--desc` to flip the direction.
 - The stderr footer names the parent state file for inherited settings used in a listing. Local settings can override them. The footer uses dim italics when stderr is a terminal.

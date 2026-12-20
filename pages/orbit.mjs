@@ -37,7 +37,7 @@ export function capture(commands) {
   const [,path,description] = note.match(/^dirtree annotate (\S+) "([^"]+)"$/)
   run(['annotate', path, description])
   const args = list.split(' ').slice(1)
-  const before = readFileSync(cwd + '/.dirtree-state', 'utf8')
+  const before = readFileSync(cwd + '/.dirtree-state.pb.json', 'utf8')
   const views = {}
   for (const depth of ['', '--depth 1', '--depth 2', '--depth 3'])
    for (const git of ['', '--open .git', '--hide .git'])
@@ -48,6 +48,6 @@ export function capture(commands) {
             const key = [depth, git, build, assets, notes, color].filter(Boolean).join(' ')
             views[key] = run(args.concat(key ? key.split(' ') : []))
           }
-  assert.equal(readFileSync(cwd + '/.dirtree-state', 'utf8'), before)
+  assert.equal(readFileSync(cwd + '/.dirtree-state.pb.json', 'utf8'), before)
   return {views, help:run(['--help'])}
 }

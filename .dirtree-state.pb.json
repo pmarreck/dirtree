@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "depth": 2,
+  "open": [],
+  "close": [
+    {
+      "value": ".git",
+      "kind": "literal",
+      "negated": false
+    },
+    {
+      "value": ".jj",
+      "kind": "literal",
+      "negated": false
+    },
+    {
+      "value": "src/i18n",
+      "kind": "literal",
+      "negated": false
+    }
+  ],
+  "show": [],
+  "hide": [
+    {
+      "value": ".claude",
+      "kind": "literal",
+      "negated": false
+    },
+    {
+      "value": ".dirtree-state",
+      "kind": "literal",
+      "negated": false
+    },
+    {
+      "value": ".git",
+      "kind": "literal",
+      "negated": false
+    }
+  ],
+  "annotate": [
+    {
+      "path": "MISTAKES.md",
+      "description": "Incident log with evidence and prevention steps"
+    },
+    {
+      "path": "PLAN.md",
+      "description": "Audit remediation checklist + Done log"
+    },
+    {
+      "path": "PROJECT_OVERVIEW.md",
+      "description": "Project goals, architecture map, terminology"
+    },
+    {
+      "path": "RULES.md",
+      "description": "Hard invariants that must never be violated without strong justification"
+    },
+    {
+      "path": "docs/PLAN_LOG.md",
+      "description": "Append-only record of completed plan items retired from PLAN.md"
+    },
+    {
+      "path": "docs/example.html",
+      "description": "Committed styled HTML example (src/ tree; regenerate: dirtree --html docs/example.html --no-hyperlinks src)"
+    },
+    {
+      "path": "docs/plan_context",
+      "description": "Background and evidence for open plan items"
+    },
+    {
+      "path": "scripts/gen_html_font_subset.sh",
+      "description": "Regenerate the HTML icon-font subset from icons.zig codepoints (hb-subset+woff2 via nix); writes src/assets/*.woff2"
+    },
+    {
+      "path": "src/ansi.zig",
+      "description": "ANSI color constants, OSC8 hyperlinks, percent-encoding, stats message"
+    },
+    {
+      "path": "src/assets/NOTICE-nerd-font.md",
+      "description": "MIT license/attribution for the embedded Nerd Font subset"
+    },
+    {
+      "path": "src/assets/symbols-nerd-font-subset.woff2",
+      "description": "Embedded 62-glyph MIT Symbols Nerd Font subset (~12.7KB) for HTML output icons"
+    },
+    {
+      "path": "src/dir_scan.zig",
+      "description": "Directory listing, stat, sorting (alpha/modified, asc/desc)"
+    },
+    {
+      "path": "src/html_font.zig",
+      "description": "Embedded MIT Symbols Nerd Font subset (@embedFile woff2 + comptime base64) as @font-face data-URI for HTML icons"
+    },
+    {
+      "path": "src/html_render.zig",
+      "description": "Pure HTML output adapter: HtmlNode tree -> self-contained dark-theme HTML (<details> tree, escaping, classes, links, notes, icons); no I/O"
+    },
+    {
+      "path": "src/i18n",
+      "description": "50 locale string tables (one .zig per locale) + registry/schema/aliases infra"
+    },
+    {
+      "path": "src/i18n/cli_aliases.zig",
+      "description": "Per-locale CLI/arg aliases (localized flag names, own-language only)"
+    },
+    {
+      "path": "src/i18n/mod.zig",
+      "description": "Locale registry: code()=@tagName, parseLocaleCode, available_codes, cli_alias_map"
+    },
+    {
+      "path": "src/i18n/strings.zig",
+      "description": "Strings schema (all user-facing fields) + CliArg enum; completeness enforced"
+    },
+    {
+      "path": "src/icons.zig",
+      "description": "Nerd Font icon map: extension + filename StaticStringMaps, getFileIcon precedence"
+    },
+    {
+      "path": "src/main.zig",
+      "description": "CLI parsing and orchestration, saved view commands, and output routing"
+    },
+    {
+      "path": "src/path_eval.zig",
+      "description": "open/close/show/hide evaluation and same-type precedence rules"
+    },
+    {
+      "path": "src/pcre2.zig",
+      "description": "PCRE2 wrapper: compile/find/matches/partialMatch, DFA mode, UTF-8+UCP, OOM-propagating"
+    },
+    {
+      "path": "src/regex.zig",
+      "description": "Glob to regex conversion, escape-aware isGlobPattern, pattern-kind detection"
+    },
+    {
+      "path": "src/runtime.zig",
+      "description": "Zig 0.16 I/O threading bridge via process-global wrapper; io()/env() accessors"
+    },
+    {
+      "path": "src/scm.zig",
+      "description": "Git/jj SCM-changed priority paths (jj overrides Git); falls back git on jj failure"
+    },
+    {
+      "path": "src/state.zig",
+      "description": ".dirtree-state parse/serialize, inheritance chain, parseBool truthy parser"
+    },
+    {
+      "path": "src/threshold_writer.zig",
+      "description": "Streaming Writer that buffers to a line threshold then warns+flushes+streams (single-walk large-output warning)"
+    },
+    {
+      "path": "src/tree_render.zig",
+      "description": "Pure terminal/HTML tree rendering; resolves CLI/state/TTY decoration precedence and color overrides"
+    },
+    {
+      "path": "src/update_check.zig",
+      "description": "Background newer-release check + cache; Windows cachePath fallbacks"
+    },
+    {
+      "path": "src/view_provenance.zig",
+      "description": "Records applied inherited rules and formats their source for the stderr footer"
+    }
+  ],
+  "passthrough": []
+}

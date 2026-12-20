@@ -21,7 +21,10 @@
         # Page and prose changes must not cause a full Zig rebuild.
         cliSource = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./src ./build.zig ./build.zig.zon ];
+          fileset = pkgs.lib.fileset.unions [
+            (pkgs.lib.fileset.fileFilter (f: !(pkgs.lib.hasPrefix ".dirtree-state" f.name)) ./src)
+            ./build.zig ./build.zig.zon
+          ];
         };
 
         # Use the tracked LuaJIT implementation, not an untracked platform binary
@@ -91,6 +94,7 @@
             pkgs.file
             pkgs.expect
             pkgs.perl
+            pkgs.nodejs
             pkgs.ripgrep
             # SCM-priority tests exercise real git and jj working copies.
             pkgs.git

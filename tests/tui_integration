@@ -22,8 +22,10 @@ if ! expect "$root/tests/tui_pty_test" "$DIRTREE_BIN" "$fixture/project" > "$fix
 	cat "$fixture/pty.log" >&2
 	exit 1
 fi
-state="$fixture/project/.dirtree-state"
-grep -Fxq $'\txx-hide.txt' "$state" && grep -Fxq $'\taa-dir' "$state" && grep -Fxq 'depth=1' "$state" || exit 1
+state="$fixture/project/.dirtree-state.pb.json"
+node -e 'const s = require(process.argv[1])
+  if (!s.hide.some(e => e.value === "xx-hide.txt") ||
+      !s.close.some(e => e.value === "aa-dir") || s.depth !== 1) process.exit(1)' "$state" || exit 1
 grep -Fxq "$fixture/project/zz-result.txt" "$TUI_OPEN_LOG" || exit 1
 cp "$state" "$fixture/before" || exit 1
 if (cd "$fixture/project" && TERM=dumb "$DIRTREE_BIN" tui > "$fixture/no-tty.out" 2> "$fixture/no-tty.err"); then
