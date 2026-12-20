@@ -18,6 +18,11 @@
         isDarwin = pkgs.stdenv.isDarwin;
         pname = "dirtree";
         version = "1.0.0";
+        # Page and prose changes must not cause a full Zig rebuild.
+        cliSource = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [ ./src ./build.zig ./build.zig.zon ];
+        };
 
         # Use the tracked LuaJIT implementation, not an untracked platform binary
         # from a developer checkout. This is a test tool, never a CLI dependency.
@@ -37,7 +42,7 @@
         zigDeps = pkgs.stdenv.mkDerivation {
           pname = "${pname}-zig-deps";
           inherit version;
-          src = self;
+          src = cliSource;
           nativeBuildInputs = [ zig pkgs.git pkgs.cacert ]
             ++ pkgs.lib.optionals isDarwin [
               pkgs.darwin.cctools
@@ -58,7 +63,7 @@
         };
         mkPackage = optimize: pkgs.stdenv.mkDerivation {
           inherit pname version;
-          src = self;
+          src = cliSource;
           nativeBuildInputs = [ zig ]
             ++ pkgs.lib.optionals isDarwin [
               pkgs.darwin.cctools
@@ -96,6 +101,11 @@
 
         packages.default = mkPackage "ReleaseFast";
         packages.debug = mkPackage "Debug";
+        packages.pages = import ./pages/site.nix {
+          inherit pkgs;
+          dirtree = self.packages.${system}.default;
+        };
+        checks.pages = self.packages.${system}.pages;
 
         # The check Garnix was missing: it builds packages.default (compile only),
         # but nothing RAN the tests or EXECUTED the binary — so a passing build said
@@ -104,7 +114,7 @@
         # (1) runs the unit/integration suite and (2) smoke-execs the release binary.
         checks.test = pkgs.stdenv.mkDerivation {
           name = "${pname}-test";
-          src = self;
+          src = cliSource;
           nativeBuildInputs = [ zig pkgs.git pkgs.jujutsu ]
             ++ pkgs.lib.optionals isDarwin [
               pkgs.darwin.cctools

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dirtree · Explore a project tree</title>
+<meta name="description" content="Open a build folder, hide assets and change depth in a real dirtree example. Copy the commands to share your own annotated tree.">
+<link rel="canonical" href="https://pmarreck.github.io/dirtree/README.html">
+<link rel="icon" href="icon.png" type="image/png">
+<link rel="icon" href="data:image/svg+xml,@@ICON@@" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://pmarreck.github.io/dirtree/README.html">
+<meta property="og:title" content="dirtree · Explore a project tree">
+<meta property="og:description" content="Collapse build output, hide clutter and annotate paths. Try it on an orbital mechanics project.">
+<meta property="og:image" content="https://pmarreck.github.io/dirtree/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The orbit directory tree with build folded and orbital mechanics labeled.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="dirtree · Explore a project tree">
+<meta name="twitter:description" content="Collapse build output, hide clutter and annotate paths. Try it on an orbital mechanics project.">
+<meta name="twitter:image" content="https://pmarreck.github.io/dirtree/preview.png">
+<meta name="twitter:image:alt" content="The orbit directory tree with build folded and orbital mechanics labeled.">
+<script type="application/json" id="frontmatter">@@FRONT@@</script>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+<a class="brand" href="#top"><img alt="" width="32" height="32" src="data:image/svg+xml,@@ICON@@">dirtree</a>
+<nav><a href="#demo">Try it</a><a href="#guide">Guide</a><a href="https://github.com/pmarreck/dirtree">GitHub ↗</a></nav>
+</header>
+<main id="top">
+<div class="intro">
+<h1>Map the <span>code.</span></h1>
+@@LEAD@@
+<svg class="orbit" viewBox="0 0 240 160" aria-hidden="true">
+<g fill="none" stroke="currentColor" transform="rotate(-24 120 80)">
+<ellipse cx="120" cy="80" rx="121" ry="37"/>
+<ellipse cx="120" cy="80" rx="96" ry="53" stroke-dasharray="4 6"/>
+<circle cx="120" cy="80" r="32" fill="#125c56"/><path stroke="#d3fa83" stroke-width="2" d="M4 90Q120 150 238 88"/>
+<circle cx="216" cy="80" r="7" fill="#ffce4a"/><circle cx="41" cy="52" r="5" fill="#125c56"/></g>
+</svg>
+</div>
+<section id="demo" aria-label="Interactive directory tree">
+<div class="console">
+<div class="bar"><strong>~/orbit</strong><span>stdout</span></div>
+<div class="screen">
+<pre id="tree" aria-live="polite">@@TREE@@</pre>
+<div id="tty" hidden inert aria-hidden="true"></div>
+</div>
+<form hidden id="prompt">
+<label for="cmd">$ dirtree</label>
+<input id="cmd" maxlength="100" spellcheck="false" autocapitalize="none" autocomplete="off" aria-label="Temporary options" aria-describedby="hint">
+<button>Run</button>
+</form>
+<p id="error" role="alert"></p>
+</div>
+<div class="options">
+<div class="bar"><h2>Shape the tree</h2><button id="reset" hidden>Reset ↺</button></div>
+<div id="controls" hidden>
+<fieldset>
+<legend>Depth</legend>
+<label><input type="radio" name="depth" value="1">1</label>
+<label><input type="radio" name="depth" value="2">2</label>
+<label><input type="radio" name="depth" value="3" checked>3</label>
+</fieldset>
+<label><input type="checkbox" value="--open build">Open build</label>
+<label><input type="checkbox" value="--hide assets">Hide assets</label>
+<label><input type="checkbox" value="--no-notes">Hide notes</label>
+<label><input type="checkbox" value="--no-color">No color</label>
+<p id="hint">Try Open build, then depth 2. Or type flags after <code>$ dirtree</code> and press Enter, e.g. <code>--depth 2 --open build</code>.</p>
+</div>
+<p id="status">Static example. An asterisk means a collapsed directory.</p>
+</div>
+</section>
+<p class="caption">Real stdout captured from the native CLI at build time on a sample project. Only the listed flags work. No shell, uploads or saved changes.</p>
+<section id="guide">
+<div class="bar"><h2>Recreate this view</h2><button hidden id="copy">Copy commands</button></div>
+<p>The first two commands save the fold and note. The last lists the tree with your temporary options.</p>
+<pre id="commands">@@EXAMPLE@@</pre>
+<details><summary>Which flags can I type?</summary>
+<p>Use <code>--depth 1</code>, <code>--depth 2</code> or <code>--depth 3</code>, plus any combination of <code>--open build</code>, <code>--hide assets</code>, <code>--no-notes</code> and <code>--no-color</code>. Clear the prompt and press Enter to reset. The example is three levels deep. The other listing flags are fixed as shown above.</p></details>
+@@GUIDE@@
+<details><summary>Terminal and licenses</summary>
+<p><a href="https://github.com/coder/ghostty-web">ghostty-web</a> runs the Ghostty terminal parser in WebAssembly. Fonts come from your device.</p>
+<pre>Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+@@LICENSE@@</pre></details>
+</section>
+</main>
+<footer><a href="https://github.com/pmarreck/dirtree#download">Get dirtree ↗</a><a href="#top">Back to top ↑</a></footer>
+<script type="application/json" id="views">@@VIEWS@@</script>
+<script>@@GHOSTTY@@</script>
+<script>
+'use strict'
+@@TERMINAL@@
+@@CONTROLS@@
+</script>
+</body>
+</html>

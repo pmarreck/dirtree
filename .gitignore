@@ -10,6 +10,8 @@ ZIG_RECENT_API_CHANGES_2025.md
 
 # Nix build output symlink
 result
+/.pages-preview/
+/.pages-site
 AGENTS*.md
 CLAUDE*.md
 

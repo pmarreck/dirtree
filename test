@@ -51,6 +51,12 @@ else
 	echo "Build publication tests: FAIL"
 fi
 
+echo "=== Interactive README and native view checks ==="
+if ! nix build --no-link .#pages; then
+	echo "Interactive README: FAIL"
+	((errors++))
+fi
+
 echo ""
 if [[ $errors -eq 0 ]]; then
 	echo "All tests passed."
