@@ -1,7 +1,21 @@
 # dirtree
 [![CI](https://github.com/pmarreck/dirtree/actions/workflows/ci.yml/badge.svg)](https://github.com/pmarreck/dirtree/actions/workflows/ci.yml) [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Fdirtree.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
-`dirtree` is a native Zig CLI that produces stateful directory trees. It aims to make it easy for humans—and tooling like LLM pair-programmers—to share a consistent view of a project hierarchy without drowning in noise from build artifacts, vendor bundles, or other clutter.
+**Show teammates where the code lives without making them sift through build output.**
+Use the `dirtree` CLI or interactive TUI to collapse directories, hide clutter
+and annotate paths. Share the view in `.dirtree-state`. Here’s how to fold
+the build directory and point a new contributor straight to the orbital math.
+
+```sh
+dirtree close build
+dirtree annotate src/orbit.zig "Orbital mechanics"
+dirtree --sort alpha --asc --no-icons --decorated --no-hyperlinks
+```
+
+![The orbit project with build collapsed and src/orbit.zig labeled Orbital mechanics](assets/images/overview.png)
+
+<details>
+<summary>Compare open, closed and annotated views</summary>
 
 <table><tr>
 <td align="center"><strong>Opened</strong></td>
@@ -14,6 +28,8 @@
 </tr><tr>
 <td colspan="2"><picture><source srcset="assets/images/annotations.jxl" type="image/jxl" /><img src="assets/images/annotations.png" alt="dirtree showing per-path annotations rendered as dim inline comments" /></picture></td>
 </tr></table>
+
+</details>
 
 ## Use case
 
