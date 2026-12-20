@@ -64,7 +64,7 @@ Bleeding-edge rolling builds from every push to `yolo` are at the [`latest` prer
   - Explicit open/close rules.
   - Show/hide filters for literals and regex patterns.
   - Per-path annotations (one-line descriptions rendered inline as `# comment` in dim text).
-  - Automatic migration from legacy key/value state.
+  - Reads legacy key/value files without rewriting them on a listing. Run `dirtree rewrite-settings` to save the current format.
 - **Flexible matching**
   - Regexes operate on full relative paths, enabling scoped rules like `src/.*_test`.
   - Literal paths allow quick toggling of individual files or directories.
@@ -84,7 +84,7 @@ Bleeding-edge rolling builds from every push to `yolo` are at the [`latest` prer
 - **CLI conveniences**
   - `--open`, `--close`, `--show`, `--hide` accept multiple values and regexes using the `/pattern/` form.
   - Regex negation composes in two ways that can surprise you: the `!/pattern/` prefix matches the *inverse*, and a leading `(?!...)` lookahead is itself a negation — stacking both (e.g. `--hide '!/^(?!keep).*/'`) double-negates and does the opposite of what it reads like. dirtree prints a one-line note when a `--hide`/`--show` rule uses either form. For "focus on one path," prefer `--only PATH` (one-shot, nothing persisted) or a positive `--show /pattern/`; remember show rules win over hide. When rules get tangled, `.dirtree-state` is plain text you can hand-edit.
-  - `--default` and `--sort` options to tune depth and ordering.
+  - `--default opened|closed` sets the starting folder view. Use `--depth N` to limit descent and `--sort` to change ordering.
   - `--test` hook to run the bash test suite.
   - `--no-icons` (current run) and `--no-color` / `--no-hyperlinks` (context-sensitive presentation settings; restore with `--color` / `--hyperlinks`) disable individual decorations when you truly need plain text.
   - `dirtree annotate PATH "description"` (alias `note`) persists a one-line note about a file or directory; pass an empty string to clear it. Notes display inline next to the entry as a dim `# comment`. Notes are also inherited from parent `.dirtree-state` files, with the closer file overriding.
@@ -161,7 +161,7 @@ dirtree
 # Browse the tree interactively or capture a picked path
 picked=$(dirtree tui)
 
-# Collapse vendor directory and hide .log files
+# Collapse vendor and hide .log files for this listing only
 dirtree --close vendor --hide '/\.log$/'
 
 # Temporarily show everything that is hidden
@@ -261,22 +261,7 @@ Run all tests (Zig unit tests, Bash integration tests, and build-tooling checks)
 ./test
 ```
 
-Or individually:
-
-```bash
-# Zig unit tests
-zig build test
-
-# Bash integration tests
-./tests/dirtree_test
-
-# From anywhere on your PATH:
-dirtree --test
-```
-
-Both the CLI and the tests default `TMPDIR` to `/tmp` (unless you already set it) so every `mktemp` call lands on the RAM-backed volume—important on macOS, which might otherwise choose `/var/folders/...`.
-
-They cover CLI flags, persistence, migration, SCM overrides, hidden summaries, and interaction with the simple/decorated modes.
+The suite covers CLI flags, persistence, migration, SCM overrides, hidden summaries, TUI input and the simple and decorated output modes.
 
 ## Architecture
 

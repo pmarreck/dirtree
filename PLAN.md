@@ -12,9 +12,14 @@ in `docs/plan_context/`.
 - [x] Add macOS and Windows platform locale adapters with pure fallback-selection tests. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3470ceaa9dc78c06c9c823, done: 2026-12-07T23:44:41.024235624-05:00, commit: 211ce42)
 - [ ] Translate the annotate error family under the bilingual-error rule. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a39798a920341006e6e452f)
 - [ ] Verify the TUI on a native Windows console, including mouse delivery and terminal restoration. (context: docs/plan_context/tui.md, id: 01a253b0d3e877938bc5fb1d7e9dc4df, blocker: native Windows console needed)
+- [x] Write empty annotations without trailing whitespace. (commit: a31893d, impact: 5, exposure: 5, upfront: 1, carrying: 1, id: 01a293cede8d795c869e38e7282d295a, done: 2026-12-20T09:15:38.503048399-05:00)
+- [x] List and purge orphaned annotation tombstones, retaining live ones. (commit: 4eaa896, impact: 5, exposure: 5, upfront: 2, carrying: 1, id: 01a293cee1ff7d5ea84114fa91b7a49b, done: 2026-12-20T09:15:39.193576003-05:00)
+- [x] Check legacy state, stable listings and traversal costs; correct the migration instructions. (impact: 5, exposure: 10, upfront: 2, carrying: 1, id: 01a293cee5477996804f2971fcdab27e, done: 2026-12-20T09:16:26.840659671-05:00)
+- [ ] Publish a tested interactive README with native tree output and a static fallback. (impact: 5, exposure: 10, upfront: 5, carrying: 2, id: 01a293cee78e75d7b80a6b7040327755)
 
 ## Deferred review
 
 - [ ] Obtain native review for `yo`, `ig`, `ps`, and `km` locale prose. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3f7eeab8dc9520a8d9746c)
 - [ ] Repair the pre-existing Khmer catalog corruption. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a457ef4a290160387eefe5e)
 - [x] Record how dirtree glob changes must be coordinated with fsearch. Dirtree owns the shared grammar; changes need deterministic tests in both projects. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a4d73df8b586c18ab5415a3, commit: f70fe9c, done: 2026-12-06T00:23:48.630633174-05:00)
+- Establish historical traversal budgets once a shared profiling history location and approved baseline are available. Linux branch reads were 32/64/128/256 for 8/16/32/64 one-file branches at 349bdc2 (alphabetical simple output, getdents64 inside branches only). (impact: 5, exposure: 5, upfront: 5, carrying: 2, id: 01a293cf9a5170389292dfd88fb9fd0e)
