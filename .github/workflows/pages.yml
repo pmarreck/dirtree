@@ -1,0 +1,48 @@
+name: Interactive README
+on:
+  push:
+    branches: [yolo]
+    paths:
+      - README.md
+      - assets/images/overview.png
+      - pages/**
+      - tests/pages.mjs
+      - src/**
+      - build.zig*
+      - flake.*
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dirtree-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'pmarreck/dirtree' && github.ref == 'refs/heads/yolo' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - run: nix build .#pages -L
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: result
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v5
