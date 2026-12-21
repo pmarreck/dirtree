@@ -3,11 +3,16 @@ import {readFileSync, writeFileSync} from 'node:fs'
 import {stripVTControlCharacters} from 'node:util'
 import {capture} from './orbit.mjs'
 
-const [, , source, destination] = process.argv
+const [, , source, destination, elm, engine, adapter, license] = process.argv
 const md = readFileSync(source, 'utf8')
 const [, lead, example] = md.match(/\n\n(\*\*Show [^]*?)\n\n```sh\n([^]*?)\n```/)
 const details = md.split('### Interactive tree\n')[1].split('### Mode environment variables')[0]
-const {views, help} = capture(example)
+const {views, help, saved, files, novel, error} = capture(example)
+writeFileSync('oracle.json',json({views,help,novel,error}))
+const [close,note,base] = example.split('\n')
+const fixture = {files,saved,example:close+'\n'+note,base,
+  stdout:stripVTControlCharacters(views['']),ansi:views[''],stderr:'',
+  depth:4,color:true,notes:true,git:'--close',build:'--close',assets:false}
 
 // @big_o {"function":"generate.markdown","id":"readme_sections","n":"bytes of flat README prose","work":"text processed","model":"O(n)"}
 function markdown(input) {
@@ -32,13 +37,15 @@ function asset(path) {
 
 const fields = {
   LEAD: markdown(lead), EXAMPLE: escape(example), GUIDE: markdown('### Interactive tree\n' + details),
-  TREE: escape(stripVTControlCharacters(views[''])), VIEWS: json(views),
-  HELP: json(stripVTControlCharacters(help)), MODEL: asset('model.js'),
+  TREE: escape(fixture.stdout), FIXTURE: json(fixture), HELP: escape(stripVTControlCharacters(help)),
+  ENGINE: readFileSync(engine,'base64'), HOST: asset('engine.js'),
+  ELM: readFileSync(elm,'utf8').replace(/<\/script/gi,'<\\/script'),
+  ADAPTER: readFileSync(adapter,'utf8').replace(/^export /gm,''),
   FRONT: json({schema:1, kind:'guide', title:'dirtree', language:'en', sources:['README.md'], demo:'orbit'}),
   ICON: encodeURIComponent(asset('icon.svg')),
-  STYLE: asset('style.css'), TERMINAL: asset('terminal.js'), CONTROLS: asset('controls.js'),
+  STYLE: asset('style.css'), TERMINAL: asset('terminal.js'), STARTUP: asset('startup.js'),
   GHOSTTY: readFileSync('package/dist/ghostty-web.umd.cjs', 'utf8').replace(/<\/script/gi, '<\\/script'),
-  LICENSE: escape(readFileSync('package/LICENSE', 'utf8')),
+  LICENSE: ['package/LICENSE',license,'pcre-license'].map(path=>escape(readFileSync(path,'utf8'))).join('\n\n'),
 }
 const html = asset('page.html').replace(/@@([A-Z]+)@@/g, (marker, key) => fields[key] ?? marker)
 writeFileSync(destination + '/README.html', html)

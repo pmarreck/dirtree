@@ -5,9 +5,22 @@ import {runInNewContext} from 'node:vm'
 
 const html = readFileSync(process.argv[2], 'utf8')
 const readme = readFileSync(process.argv[3], 'utf8')
-const data = html.match(/<script type="application\/json" id="views">([^<]+)<\/script>/)
-assert.ok(data, 'Missing native tree captures for the interactive README')
-const views = JSON.parse(data[1])
+const {views,help,novel,error} = JSON.parse(readFileSync('oracle.json','utf8'))
+const fixture = JSON.parse(html.match(/id="fixture">([^<]+)</)[1])
+const source = html.match(/<script id="host">([^]*?)<\/script>/)[1]
+const invoke = runInNewContext(source + '\n;invoke',{WebAssembly,TextEncoder,TextDecoder})
+const wasm = new WebAssembly.Module(Buffer.from(html.match(/id="engine">([^<]+)</)[1],'base64'))
+const run = (args,saved=fixture.saved) => invoke(wasm,fixture.files,saved,args)
+assert.equal(run(['--hide','missions','--close','src']).ansi,novel)
+assert.equal(run(['--help']).ansi,help)
+assert.equal(run(['--unknown-option']).stderr,error)
+assert.equal(run(['--unknown-option']).code,1)
+assert.equal(run(['-h']).ansi,help)
+assert.equal(run(['--hide','.git','build']).ansi,views['--hide .git --hide build'])
+assert.equal(run(['--depth=3','--open','.git']).ansi,views['--depth 3 --open .git'])
+assert.equal(run(['note','README.md']).kind,'failure')
+for (const args of [['--hide','unknown'],[';','echo','unsafe'],['tui'],['--sort','modified']])
+  assert.equal(run(args).kind,'failure',args.join(' '))
 assert.notEqual(views['--depth 2'], views['--depth 3'], 'depth 3 needs a branch outside build')
 assert.match(plain(views['--depth 3']), /kepler\.zig/)
 assert.match(html,/Usage: dirtree \[OPTIONS\] \[PATH\]/)
@@ -82,29 +95,19 @@ for (const depth of [1, 2, 3, 4]) {
   }
  }
 }
-const source = html.match(/<script id="model">([^]*?)<\/script>/)[1]
-const {parse,annotate} = runInNewContext(source + '\n;({parse,annotate})')
-assert.equal(parse('dirtree --help').help,true)
-assert.equal(parse('-h').help,true)
-assert.equal(parse('--hide .git build').key, '--hide .git --hide build')
-assert.equal(parse('dirtree --depth=3 --open .git').key,'--depth 3 --open .git')
-assert.equal(parse("dirtree note README.md 'The README'").note,'The README')
-assert.equal(parse('annotate README.md ""').note,'')
-assert.equal(parse('dirtree hide .git build').save,'--hide')
-assert.equal(parse('open .git build').save,'--open')
-assert.equal(parse('close .git build').save,'--close')
-assert.equal(parse('show .git build').save,'--show')
-for (const bad of ['--depth 0','--depth 5','--depth 1 --depth 2','--hide unknown','note README.md','note README.md "unfinished','; echo unsafe','note README.md "x\x1b[2J"']) {
-  assert.throws(() => parse(bad),bad)
-}
-const notes = new Map([['README.md','The README'],['tests/orbit.zig','Test suite']])
-const hidden = parse('hide .git build')
-assert.equal(parse('--show .git',hidden).key, '--hide build')
-assert.equal(parse('',hidden).key, '--hide .git --hide build')
-assert.equal(parse('--show .git --open .git',hidden).key, '--open .git --hide build')
+const hidden = run(['hide','.git','build']).saved
+assert.equal(run(['--show','.git'],hidden).ansi,views['--hide build'])
+assert.equal(run([],hidden).ansi,views['--hide .git --hide build'])
+assert.equal(run(['--show','.git','--open','.git'],hidden).ansi,views['--open .git --hide build'])
+for (const verb of ['open','close','show','hide'])
+  assert.equal(run([verb,'.git','build']).kind,'saved')
+const noted = run(['note','README.md','The README']).saved
+const both = run(['annotate','tests/orbit.zig','Test suite'],noted).saved
+assert.equal(run(['annotate','README.md',''],noted).stdout,initial)
 for (const [key,view] of Object.entries(views)) {
-  assert.equal(parse('dirtree ' + key).key,key)
-  const output = annotate(view,notes,key)
+  const args = key ? key.split(' ') : []
+  assert.equal(run(args).ansi,view,key)
+  const output = run(args,both).ansi
   assert.equal(output === plain(output),key.includes('--no-color'),key)
   assert.equal(/README\.md +# The README/.test(plain(output)), !key.includes('--no-notes'), key)
   assert.equal(plain(output).includes('Test suite'), !key.includes('--no-notes') && !key.includes('--depth 1'),key)
@@ -113,11 +116,11 @@ for (const [key,view] of Object.entries(views)) {
 // Sweep exact lookups per entry, not elapsed time. A second traversal or
 // comparing every row to every saved note exceeds the budget.
 for (const n of [8,16,32,64]) {
-  let lookups = 0
-  const lines = Array.from({length:n},(_,i) => '├── file' + i)
-  const probe = {size:n, get(path) { ++lookups; return path }}
-  const output = annotate(['~/orbit/', ...lines].join('\n'),probe,'--no-color')
-  assert.equal(lookups,n)
-  assert.deepEqual(plain(output).split('\n').slice(1).map(line => line.split('# ')[1]), lines.map((_,i) => 'file'+i))
+  const files = Array.from({length:n},(_,i) => 'file'+String(i).padStart(2,'0'))
+  const saved = JSON.stringify({...JSON.parse(fixture.saved),
+    annotate:files.map(path=>({path,description:path}))})
+  const {stdout,probes} = invoke(wasm,files,saved,['--no-color'])
+  assert.equal(probes,n)
+  assert.deepEqual(stdout.split('\n').slice(1).map(line => line.split('# ')[1]), files)
 }
-console.log('Verified all 288 native views, note overlays, command parsing, static tree and attribution')
+console.log('Verified 288 native/WASM pairs, help, dynamic paths, notes, scaling, static tree and attribution')

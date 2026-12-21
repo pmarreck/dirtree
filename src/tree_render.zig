@@ -180,6 +180,17 @@ pub const TreeStats = struct {
 	scm_kept_files: u32 = 0,
 };
 
+// Count actual per-entry probes for the browser scaling regression, excluding
+// the root and the separate measurement pass for aligned notes.
+pub var sample_probes: usize = 0;
+
+fn entryNote(effective: *const path_eval.EffectiveState, path: []const u8, config: RenderConfig) ?[]const u8 {
+	if (@import("builtin").os.tag == .wasi) {
+		if (config.note_aligner == null or !config.note_aligner.?.measuring) sample_probes += 1;
+	}
+	return effective.annotations.get(path);
+}
+
 /// Render a complete directory tree.
 /// Writer adapter that appends to an ArrayListUnmanaged(u8).
 
@@ -887,7 +898,7 @@ fn renderDirEntry(
 	try writer.writeAll(marker);
 
 	// Annotation, if any
-	if (effective.annotations.get(child_rel)) |desc| {
+	if (entryNote(effective, child_rel, config)) |desc| {
 		try writeNote(writer, config, desc);
 	}
 
@@ -981,7 +992,7 @@ fn renderFileEntry(
 	}
 
 	// Annotation, if any
-	if (effective.annotations.get(child_rel)) |desc| {
+	if (entryNote(effective, child_rel, config)) |desc| {
 		try writeNote(writer, config, desc);
 	}
 
@@ -996,6 +1007,7 @@ fn renderFileEntry(
 
 /// Read a symlink's target path. Returns owned slice or null on failure.
 fn readSymlinkTarget(allocator: std.mem.Allocator, abs_dir: []const u8, child_rel: []const u8) ?[]const u8 {
+	if (@import("builtin").os.tag == .wasi) return null;
 	const io = runtime.io();
 	var dir = std.Io.Dir.cwd().openDir(io, abs_dir, .{}) catch return null;
 	defer dir.close(io);

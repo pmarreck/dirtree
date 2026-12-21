@@ -42,60 +42,19 @@
 <circle cx="216" cy="80" r="7" fill="#ffce4a"/><circle cx="41" cy="52" r="5" fill="#125c56"/></g>
 </svg>
 </div>
-<section id="demo" aria-label="Interactive directory tree">
-<div class="console">
-<div class="bar"><strong>~/orbit</strong><button hidden id="help" type="button">--help</button><span id="count">stdout</span></div>
-<form hidden id="prompt">
-<label for="cmd">$</label>
-<input id="cmd" maxlength="256" spellcheck="false" autocapitalize="none" autocomplete="off" aria-label="Dirtree command or options" aria-describedby="hint">
-<button>Run</button>
-</form>
-<p id="error" role="alert"></p>
-<div class="screen" tabindex="0" role="region" aria-label="Scrollable command output">
-<pre id="tree" aria-live="polite">@@TREE@@</pre>
-<div id="tty" hidden inert aria-hidden="true"></div>
+<div id="workspace">
+<div id="demo"><div class="console">
+<div class="bar"><strong>~/orbit</strong><span>Example output</span></div>
+<div class="screen" tabindex="0" role="region" aria-label="Scrollable command output"><pre id="tree">@@TREE@@</pre></div>
+</div><div class="options"><h2>Sample tree</h2><p>Run the commands below on your own project or enable JavaScript and WebAssembly to try them here.</p></div></div>
+<div id="replay"><h2>Recreate this view</h2><pre id="commands">@@EXAMPLE@@</pre></div>
 </div>
-</div>
-<div class="options">
-<div class="bar"><h2>Shape the tree</h2><button id="reset" hidden>Reset ↺</button></div>
-<div id="controls" hidden>
-<fieldset>
-<legend>Depth</legend>
-<label><input type="radio" name="depth" value="1">1</label>
-<label><input type="radio" name="depth" value="2">2</label>
-<label><input type="radio" name="depth" value="3">3</label>
-<label><input type="radio" name="depth" value="4" checked>4</label>
-</fieldset>
-<fieldset>
-<legend>.git</legend>
-<label><input type="radio" name=".git" value="--close" checked>Closed</label>
-<label><input type="radio" name=".git" value="--open">Open</label>
-<label><input type="radio" name=".git" value="--hide">Hidden</label>
-</fieldset>
-<fieldset>
-<legend>build</legend>
-<label><input type="radio" name="build" value="--close" checked>Closed</label>
-<label><input type="radio" name="build" value="--open">Open</label>
-<label><input type="radio" name="build" value="--hide">Hidden</label>
-</fieldset>
-<label><input type="checkbox" value="--hide assets">Hide assets</label>
-<label><input type="checkbox" value="--no-notes">Hide notes</label>
-<label><input type="checkbox" value="--no-color">No color</label>
-<p id="hint">Type a command or just the flags, then press Enter. Try:</p>
-<button id="try-note" type="button">dirtree note README.md 'The README'</button>
-<p class="fine">Notes and saved rules stay until Reset or reload. Use empty quotes to clear a note.</p>
-</div>
-<p id="status">Static example. An asterisk means a collapsed directory.</p>
-</div>
-</section>
-<p class="caption">Tree views and help come from the native CLI. The demo keeps notes and saved rules in memory until Reset or reload. No shell, uploads or browser storage.</p>
+<p class="caption">Dirtree runs in WebAssembly on a sample project. It can’t access your files or shell. Nothing is uploaded or saved to your device.</p>
 <section id="guide">
-<div class="bar"><h2>Recreate this view</h2><button hidden id="copy">Copy commands</button></div>
-<p>The first commands save the folds and notes. The last lists the tree with your temporary options.</p>
-<pre id="commands">@@EXAMPLE@@</pre>
 <details><summary>Which commands can I type?</summary>
-<p id="supported">Demo commands: use --depth 1 through 4, --open or --close for .git and build, --show or --hide for those folders and assets, --no-notes and --no-color. Try dirtree --hide .git build. Drop the dashes on open, close, show or hide to save a rule. Use note PATH 'text' or annotate PATH 'text' to edit a note. Run dirtree to see your saved view.</p>
-<p>Use <code>--help</code> to read the full native CLI reference. Only the commands above work in the demo. The other listing flags are fixed as shown.</p></details>
+<p>Try <code>dirtree --hide .git build</code> for one listing or <code>dirtree close .git build</code> to keep them folded. Use literal paths anywhere in the sample. Compare <code>--depth 2</code> and <code>--depth 3</code>, or save a depth with <code>depth 3</code>. Run <code>dirtree</code> to see your saved view.</p>
+<p>Use <code>note README.md 'The README'</code> to label a file. Type <code>--help</code> for the full reference. The demo uses depths 1 through 4 and plain filenames. Other roots, patterns, HTML export and the TUI need a local installation.</p></details>
+<details><summary>Command reference</summary><pre>@@HELP@@</pre></details>
 @@GUIDE@@
 <details><summary>Terminal and licenses</summary>
 <p><a href="https://github.com/coder/ghostty-web">ghostty-web</a> runs the Ghostty terminal parser in WebAssembly. Fonts come from your device.</p>
@@ -104,15 +63,19 @@
 @@LICENSE@@</pre></details>
 </section>
 </main>
-<footer><a href="https://github.com/pmarreck/dirtree#download">Get dirtree ↗</a><a href="#top">Back to top ↑</a></footer>
-<script type="application/json" id="views">@@VIEWS@@</script>
-<script type="application/json" id="native-help">@@HELP@@</script>
-<script id="model">@@MODEL@@</script>
+<footer><span><a href="https://usgraphics.com/products/berkeley-mono">Berkeley Mono</a> by U.S. Graphics Company</span><a href="https://github.com/pmarreck/dirtree#download">Get dirtree ↗</a><a href="#top">Back to top ↑</a></footer>
+<script type="application/json" id="fixture">@@FIXTURE@@</script>
+<script type="application/octet-stream" id="engine">@@ENGINE@@</script>
+<script id="host">@@HOST@@</script>
+<script>@@ELM@@</script>
 <script>@@GHOSTTY@@</script>
 <script>
+;(() => {
 'use strict'
+@@ADAPTER@@
 @@TERMINAL@@
-@@CONTROLS@@
+@@STARTUP@@
+})()
 </script>
 </body>
 </html>

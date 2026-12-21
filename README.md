@@ -280,7 +280,10 @@ Run all tests (Zig unit tests, Bash integration tests, and build-tooling checks)
 
 The suite covers CLI flags, persistence, migration, SCM overrides, hidden summaries, TUI input and the simple and decorated output modes.
 
-It also builds the interactive README and checks all 288 example listings.
+It also builds the interactive README, runs Elm tests and review, and compares
+288 WebAssembly listings with native output. The page runs the actual Zig
+command parser and renderer on a virtual project. Saved edits live only
+in the page's memory, as PB JSON. No files or shell are exposed.
 To preview it, run `nix build .#pages -o .pages-site` and open
 `.pages-site/README.html`. With Node.js and Chromium on your PATH, run
 `node tests/pages-browser.mjs` to exercise the controls and fallbacks.

@@ -37,6 +37,7 @@ pub fn scanDir(
 	sort_mode: SortMode,
 	sort_direction: SortDirection,
 ) ![]DirEntry {
+	if (@import("builtin").os.tag == .wasi) return fixture(allocator, dir_path, sort_direction);
 	var entries: std.ArrayListUnmanaged(DirEntry) = .empty;
 	defer entries.deinit(allocator);
 
@@ -93,6 +94,7 @@ pub fn scanDir(
 
 /// Check if a directory has any children (non-empty).
 pub fn dirHasChildren(dir_path: []const u8) bool {
+	if (@import("builtin").os.tag == .wasi) return true; // Sample directories are inferred from their children.
 	const io = runtime.io();
 	var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return false;
 	defer dir.close(io);
@@ -101,6 +103,35 @@ pub fn dirHasChildren(dir_path: []const u8) bool {
 		return true;
 	}
 	return false;
+}
+
+// Supplied only by the browser reactor; every entry is an in-memory file.
+pub var sample: []const []const u8 = &.{};
+
+// @big_o {"function":"dir_scan.exists","id":"fixture_lookup","n":"sample file count","m":"path bytes","work":"path comparisons","model":"O(n*m)"}
+pub fn exists(path: []const u8) bool {
+    if (std.mem.eql(u8,path,".")) return true;
+    for (sample) |file| {
+        if (std.mem.startsWith(u8, file, path) and (file.len == path.len or file[path.len] == '/')) return true;
+    }
+    return false;
+}
+
+// @big_o {"function":"dir_scan.fixture","id":"fixture_scan","n":"sample files","m":"maximum path bytes","work":"prefix comparisons and sorting","model":"O(n*m*log(n+1))"}
+fn fixture(a: std.mem.Allocator, path: []const u8, direction: SortDirection) ![]DirEntry {
+    var entries: std.ArrayList(DirEntry) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    const prefix = if (path.len == "~/orbit".len) "" else path["~/orbit/".len..];
+    for (sample) |file| {
+        if (prefix.len > 0 and (!std.mem.startsWith(u8,file,prefix) or file.len <= prefix.len or file[prefix.len] != '/')) continue;
+        const child = if (prefix.len == 0) file else file[prefix.len+1..];
+        const end = std.mem.indexOfScalar(u8,child,'/') orelse child.len;
+        const name = child[0..end];
+        if ((try seen.getOrPut(a,name)).found_existing) continue;
+        try entries.append(a,.{.name=try a.dupe(u8,name),.kind=if (end == child.len) .file else .directory,.mode=0,.mtime=0});
+    }
+    if (direction == .asc) std.mem.sort(DirEntry,entries.items,{},alphaAscCmp) else std.mem.sort(DirEntry,entries.items,{},alphaDescCmp);
+    return entries.toOwnedSlice(a);
 }
 
 fn getStatInfo(dir: std.Io.Dir, name: []const u8) StatInfo {

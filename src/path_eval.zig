@@ -770,6 +770,15 @@ fn entryToRegexKeyStatic(
 	return duped;
 }
 
+// @big_o {"function":"path_eval.fromLocal","id":"fixture_state","n":"bounded settings bytes","work":"literal rule and annotation inserts","model":"O(n)","basis":"expected"}
+pub fn fromLocal(a: std.mem.Allocator, sf: *state_mod.StateFile) !EffectiveState {
+	var out = try rebuildEffectiveState(a, &.{ .allocator = a }, sf);
+	for (sf.annotate_entries.items) |note| {
+		if (note.description.len != 0) try out.annotations.put(a, note.path, note.description);
+	}
+	return out;
+}
+
 fn rebuildEffectiveState(
 	allocator: std.mem.Allocator,
 	inherited: *const InheritedState,

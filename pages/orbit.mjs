@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 // The only filesystem the example reads is created under the Nix build directory.
 const root = realpathSync('.') + '/'
 const cwd = root + 'orbit'
-for (const path of [
+const files = [
   '.git/HEAD', '.git/config', '.git/objects/3a/9d28', '.git/refs/heads/main',
   'README.md', 'build.zig', 'assets/earth.png', 'assets/moon.png',
   'assets/textures/cloud-map.png', 'assets/textures/stars.png',
@@ -16,7 +16,8 @@ for (const path of [
   'src/physics/integrators/euler.zig', 'src/physics/integrators/rk4.zig',
   'src/render/camera.zig', 'src/render/sky.zig',
   'tests/fixtures/circular.csv', 'tests/fixtures/escape.csv', 'tests/orbit.zig'
-]) {
+]
+for (const path of files) {
   mkdirSync(dirname(cwd + '/' + path), {recursive:true})
   writeFileSync(cwd + '/' + path, '')
 }
@@ -49,5 +50,8 @@ export function capture(commands) {
             views[key] = run(args.concat(key ? key.split(' ') : []))
           }
   assert.equal(readFileSync(cwd + '/.dirtree-state.pb.json', 'utf8'), before)
-  return {views, help:run(['--help'])}
+  const bad = spawnSync('dirtree',['--unknown-option'],{cwd,encoding:'utf8',env:{...process.env,LANG:'C'}})
+  assert.equal(bad.status,1)
+  return {views, help:run(['--help']), files, saved:before, error:bad.stderr.trim(),
+    novel:run([...args,'--hide','missions','--close','src'])}
 }

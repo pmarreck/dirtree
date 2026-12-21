@@ -283,7 +283,7 @@ fn expandOneShort(allocator: std.mem.Allocator, tok: [:0]const u8, out: *std.Arr
 /// flag-like operand is never mistakenly expanded. Returns `argv` unchanged (no
 /// allocation) when there is nothing to expand. Allocated with `allocator`
 /// (arena in main, so no explicit free).
-fn expandShortFlagClusters(allocator: std.mem.Allocator, argv: []const [:0]const u8) ![]const [:0]const u8 {
+pub fn expandShortFlagClusters(allocator: std.mem.Allocator, argv: []const [:0]const u8) ![]const [:0]const u8 {
 	var any = false;
 	for (argv) |tok| {
 		if (isExpandableShort(tok)) {
@@ -409,7 +409,7 @@ const ViewVerb = enum {
 	default,
 	rewrite,
 
-	fn syntax(verb: ViewVerb) []const u8 {
+	pub fn syntax(verb: ViewVerb) []const u8 {
 		return switch (verb) {
 			.open => "open PATH... (o)",
 			.close => "close PATH... (c)",
@@ -1158,10 +1158,12 @@ fn collectDefaultArgs(args: []const [:0]const u8, config: *CliConfig) DefaultArg
 }
 
 fn detectActualStdoutTty() bool {
+    if (@import("builtin").os.tag == .wasi) return false;
     return std.Io.File.stdout().isTty(runtime.io()) catch false;
 }
 
 fn detectActualStderrTty() bool {
+    if (@import("builtin").os.tag == .wasi) return false;
     return std.Io.File.stderr().isTty(runtime.io()) catch false;
 }
 
@@ -2060,7 +2062,7 @@ fn resolveAbsDir(allocator: std.mem.Allocator, dir: []const u8) ![]const u8 {
 }
 
 /// Apply CLI overrides to the effective state.
-fn applyCliOverrides(allocator: std.mem.Allocator, cfg: *const CliConfig, effective: *path_eval.EffectiveState) !void {
+pub fn applyCliOverrides(allocator: std.mem.Allocator, cfg: *const CliConfig, effective: *path_eval.EffectiveState) !void {
 	// Apply CLI defaults
 	if (cfg.default_state) |ds| {
 		effective.scalar_sources.default_state = null;
@@ -2272,7 +2274,12 @@ fn persistState(
 	var sf = try settings.local(allocator, abs_dir);
 	defer sf.deinit();
 
-	// Apply the selected saved command to the state file.
+	try editView(&sf, cfg);
+	try settings.save(&sf, abs_dir, processId());
+}
+
+// @big_o {"function":"main.editView","id":"edit_rules","n":"rules","m":"argument bytes","work":"rule comparisons","model":"O(n*m)"}
+pub fn editView(sf: *state_mod.StateFile, cfg: *const CliConfig) !void {
 	if (cfg.depth) |d| {
 		sf.depth = d;
 	}
@@ -2347,7 +2354,6 @@ fn persistState(
 		}
 	}
 
-	try settings.save(&sf, abs_dir, processId());
 }
 
 fn saveTuiEdit(a: std.mem.Allocator, root: []const u8, edit: tui.Edit, path: []const u8) anyerror!void {
@@ -2555,7 +2561,12 @@ fn persistAnnotation(
 	var sf = try settings.local(allocator, abs_dir);
 	defer sf.deinit();
 
-	// Remove any existing entry for this path
+	try editNote(allocator, &sf, path, description);
+	try settings.save(&sf, abs_dir, processId());
+}
+
+// @big_o {"function":"main.editNote","id":"edit_note","n":"note and path bytes","work":"path comparisons","model":"O(n)"}
+pub fn editNote(allocator: std.mem.Allocator, sf: *state_mod.StateFile, path: []const u8, description: []const u8) !void {
 	var i: usize = 0;
 	while (i < sf.annotate_entries.items.len) {
 		if (std.mem.eql(u8, sf.annotate_entries.items[i].path, path)) {
@@ -2569,8 +2580,6 @@ fn persistAnnotation(
 	const path_owned = try sf.dupeStr(path);
 	const desc_owned = try sf.dupeStr(description);
 	try sf.annotate_entries.append(allocator, .{ .path = path_owned, .description = desc_owned });
-
-	try settings.save(&sf, abs_dir, processId());
 }
 
 // Tests

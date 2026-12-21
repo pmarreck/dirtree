@@ -1,39 +1,52 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{--ink:#132738;--leaf:#125c56;--mint:#d3fa83;--mono:"Berkeley Mono",ui-monospace,monospace}
-body{margin:auto;max-width:1200px;padding:0 4vw;background:#f6f5ef;color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+body{margin:auto;max-width:2360px;padding:0 4vw;background:#f6f5ef;color:var(--ink);font:17px/1.5 system-ui,sans-serif}
 header,footer,.bar,nav,.brand,form{display:flex;align-items:center;justify-content:space-between;gap:14px}
 header,footer{padding:20px 0;border-bottom:1px solid #bccac6;font:15px var(--mono)}
-footer{border-top:1px solid #bccac6;margin-top:35px}
+footer{flex-wrap:wrap;border-top:1px solid #bccac6;margin-top:35px}
 .brand{font-weight:bold;gap:9px;text-decoration:none;font-size:19px}
 a{color:inherit;text-underline-offset:4px}
 a:hover{color:var(--leaf)}
 .intro{position:relative;margin:30px 0}
 .intro p{max-width:min(76%,760px);font-size:18px}
 .intro strong{display:block}
-.orbit{position:absolute;right:0;top:0;width:22%;color:var(--leaf)}
+.orbit{position:absolute;right:0;top:0;width:min(22%,270px);color:var(--leaf)}
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(46px,6vw,76px);line-height:1;letter-spacing:-.065em;margin-bottom:16px}
 h1 span{color:var(--leaf)}
 h2{font-size:24px;letter-spacing:-.04em}
 h3{margin-top:26px;font-size:22px}
-#demo{display:grid;grid-template-columns:1.55fr 1fr;background:var(--ink);color:white;border-radius:20px;overflow:hidden}
+#demo{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(355px,1fr);background:var(--ink);color:white;border-radius:20px;overflow:hidden}
 #demo>*{min-width:0;padding:24px 28px}
 .console,.options{display:flex;flex-direction:column}
 .console .bar,#status,.caption,#hint{color:#c4d8e4;font-size:14px}
 .console .bar{font-family:var(--mono);border-bottom:1px solid #385063;padding-bottom:12px}
 .console strong{color:#6ae3fa}
-.screen{height:clamp(425px,57vh,610px);margin:15px 0;overflow:auto;scrollbar-color:#6a8899 var(--ink)}
+.screen{height:clamp(425px,57vh,810px);margin:15px 0;overflow:auto;scrollbar-color:#6a8899 var(--ink)}
 .console .bar button{margin-left:auto;color:var(--mint)}
 #tree.help{white-space:pre-wrap;overflow-wrap:anywhere;color:#e5f5ff;font-size:15px}
 #try-note{color:var(--mint);text-align:left;overflow-wrap:anywhere}
 .fine{color:#c4d8e4;margin:12px 0;font-size:14px}
-#tty{pointer-events:none}
+#tty{display:block;position:relative;pointer-events:none}
+#replay{min-width:0;margin-top:25px}
+#replay .bar{flex-wrap:wrap}
+#commands{margin-top:12px;max-height:55vh;overflow:auto}
+#demo{min-width:0}
+#error{overflow-wrap:anywhere}
+@media(min-width:1650px){
+ #workspace{display:grid;grid-template-columns:minmax(0,2fr) minmax(370px,1fr);gap:32px}
+ #replay{margin:0}
+}
+summary:hover,details[open]>summary{color:var(--leaf);text-decoration:underline}
+button:disabled,input:disabled,label:has(:disabled){opacity:.65;cursor:not-allowed}
+#controls>label:hover{color:var(--mint)}
+#copy:hover{background:var(--mint)}
 pre,code,input,button{font-family:var(--mono)}
 pre{margin:0;line-height:1.35}
 .sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .options{background:#1b3949}
-button,label,summary,input[type=checkbox],input[type=radio]{cursor:pointer}
+a,button,label,summary,input[type=checkbox],input[type=radio]{cursor:pointer}
 button{color:inherit;background:none;border:1px solid #7a929a;border-radius:9px;padding:9px 12px;font-size:14px}
 button:hover,fieldset label:hover{background:#6ae3fa24}
 :focus-visible,fieldset label:focus-within{outline:3px solid #eabc13;outline-offset:3px}
@@ -51,9 +64,9 @@ form{font:16px var(--mono);color:#ffe50a;gap:9px;margin-top:14px}
 #cmd{min-width:0;flex:1;color:white;font-size:16px;background:#0d202e;border:1px solid #7a929a;border-radius:8px;padding:10px}
 #cmd::placeholder{color:#a7bac4}
 #error:not(:empty){margin-top:10px;color:#ffe50a}
-.caption{margin:12px 0 32px;color:#3e5969}
+.caption{margin:12px 0 32px;color:#3e5969;max-width:80ch}
 #guide{max-width:840px;margin:auto}
-#guide pre{padding:18px;background:#e6ece7;border-radius:12px;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+#guide pre,#commands{padding:18px;background:#e6ece7;border-radius:12px;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
 #guide p,#guide pre,li{margin:12px 0}
 #guide code{font-size:.9em;color:var(--leaf);overflow-wrap:anywhere}
 details{border-top:1px solid #bccac6;padding:12px 0}

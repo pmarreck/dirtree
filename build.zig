@@ -41,6 +41,27 @@ pub fn build(b: *std.Build) void {
 	});
 	const pcre2_lib = pcre2_dep.artifact("pcre2-8");
 
+	if (target.result.os.tag == .wasi) {
+		const web = b.addExecutable(.{
+			.name = "dirtree",
+			.root_module = b.createModule(.{
+				.root_source_file = b.path("src/web.zig"),
+				.target = target,
+				.optimize = optimize,
+				.link_libc = true,
+			}),
+		});
+		web.root_module.addIncludePath(pcre2_lib.getEmittedIncludeTree());
+		web.root_module.linkLibrary(pcre2_lib);
+		web.root_module.addOptions("build_options", build_options);
+		web.entry = .disabled;
+		web.wasi_exec_model = .reactor;
+		web.rdynamic = true;
+		web.max_memory = 32 * 1024 * 1024;
+		b.installArtifact(web);
+		return;
+	}
+
 	// Main executable
 	const exe = b.addExecutable(.{
 		.name = "dirtree",

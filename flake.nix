@@ -19,14 +19,16 @@
         pname = "dirtree";
         version = "1.0.0";
         # Page and prose changes must not cause a full Zig rebuild.
-        cliSource = pkgs.lib.fileset.toSource {
+        sources = web: pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
-            (pkgs.lib.fileset.fileFilter (f: !(pkgs.lib.hasPrefix ".dirtree-state" f.name)) ./src)
+            (pkgs.lib.fileset.fileFilter (f: !(pkgs.lib.hasPrefix ".dirtree-state" f.name)
+              && (web || f.name != "web.zig")) ./src)
             ./build.zig ./build.zig.zon
           ];
         };
 
+        cliSource = sources false;
         # Use the tracked LuaJIT implementation, not an untracked platform binary
         # from a developer checkout. This is a test tool, never a CLI dependency.
         printableBinarySource = pkgs.fetchFromGitHub {
@@ -64,9 +66,9 @@
           dontInstall = true;
           dontFixup = true;
         };
-        mkPackage = optimize: pkgs.stdenv.mkDerivation {
+        mkPackage = optimize: target: pkgs.stdenv.mkDerivation {
           inherit pname version;
-          src = cliSource;
+          src = sources (target != "");
           nativeBuildInputs = [ zig ]
             ++ pkgs.lib.optionals isDarwin [
               pkgs.darwin.cctools
@@ -79,7 +81,7 @@
             mkdir -p $ZIG_GLOBAL_CACHE_DIR
             cp -r ${zigDeps}/* $ZIG_GLOBAL_CACHE_DIR/
             chmod -R u+w $ZIG_GLOBAL_CACHE_DIR
-            zig build --prefix $out -Doptimize=${optimize}
+            zig build -j2 --prefix $out -Doptimize=${optimize} ${target}
           '';
           dontInstall = true;
           dontFixup = true;
@@ -95,6 +97,7 @@
             pkgs.expect
             pkgs.perl
             pkgs.nodejs
+            pkgs.elmPackages.elm-format
             pkgs.ripgrep
             # SCM-priority tests exercise real git and jj working copies.
             pkgs.git
@@ -103,10 +106,17 @@
           PRINTABLE_BINARY_BIN = "${printableBinary}/bin/printable-binary";
         };
 
-        packages.default = mkPackage "ReleaseFast";
-        packages.debug = mkPackage "Debug";
+        packages.default = mkPackage "ReleaseFast" "";
+        packages.debug = mkPackage "Debug" "";
+        packages.web-engine = mkPackage "ReleaseSmall" "-Dtarget=wasm32-wasi";
+        packages.elm = import ./pages/elm { inherit pkgs; };
+        checks.elm = import ./pages/elm/checks.nix { inherit pkgs; };
         packages.pages = import ./pages/site.nix {
           inherit pkgs;
+          elmApp = self.packages.${system}.elm;
+          elmChecks = self.checks.${system}.elm;
+          engine = self.packages.${system}.web-engine;
+          inherit zigDeps;
           dirtree = self.packages.${system}.default;
         };
         checks.pages = self.packages.${system}.pages;
@@ -140,8 +150,7 @@
             zig build test
             # 2) smoke-EXECUTE the release binary — catches runtime/loader regressions
             #    a compile-only gate can't (the musl-loader bug that started all this)
-            zig build -Doptimize=ReleaseFast
-            ./zig-out/bin/dirtree --about >/dev/null
+            ${self.packages.${system}.default}/bin/dirtree --about >/dev/null
           '';
           installPhase = ''
             mkdir -p $out
