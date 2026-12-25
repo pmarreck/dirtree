@@ -6,6 +6,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 errors=0
 
+# Evaluating inputs is enough to catch an accidental Darwin compiler build.
+if ! nix eval --raw .#devShells.aarch64-darwin.default.buildInputs --apply '
+  inputs: assert builtins.all (p: (p.pname or "") != "elm-format") inputs; "CLI shell: PASS\n"'; then
+	echo "CLI integration shell must not require the Pages formatter" >&2
+	((errors++))
+fi
+
 echo "=== Zig unit tests ==="
 if nix build --no-link ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).test"; then
 	echo "Zig unit tests: PASS"

@@ -97,13 +97,18 @@
             pkgs.expect
             pkgs.perl
             pkgs.nodejs
-            pkgs.elmPackages.elm-format
             pkgs.ripgrep
             # SCM-priority tests exercise real git and jj working copies.
             pkgs.git
             pkgs.jujutsu
           ];
           PRINTABLE_BINARY_BIN = "${printableBinary}/bin/printable-binary";
+        };
+        # The formatter can pull a GHC bootstrap into native Mac CLI tests.
+        # Keep it available to contributors and mandatory in checks.elm.
+        devShells.pages = pkgs.mkShell {
+          inputsFrom = [ self.devShells.${system}.default ];
+          nativeBuildInputs = [ pkgs.elmPackages.elm-format ];
         };
 
         packages.default = mkPackage "ReleaseFast" "";

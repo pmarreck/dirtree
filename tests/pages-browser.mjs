@@ -207,6 +207,7 @@ try {
     assert.equal(await js('error.textContent'), '')
     assert.equal(await js('getComputedStyle(document.querySelector("summary")).cursor'), 'pointer')
     assert.equal(await js('document.querySelector("footer a").href'), 'https://usgraphics.com/products/berkeley-mono')
+    assert.equal(await js('document.querySelector("footer a[href*=Cobalt2]")?.getClientRects().length > 0'),true)
     assert.equal(await js('getComputedStyle(document.querySelector("footer a")).cursor'),'pointer')
     if (width===3440) assert.equal(await js('replay.offsetLeft>demo.offsetLeft && demo.clientWidth>1100'),true)
     const {x,y} = await js(`(() => {

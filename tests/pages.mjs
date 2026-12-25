@@ -4,6 +4,7 @@ import {stripVTControlCharacters as plain} from 'node:util'
 import {runInNewContext} from 'node:vm'
 
 const html = readFileSync(process.argv[2], 'utf8')
+assert.ok(html.includes('href="https://github.com/mbadolato/iTerm2-Color-Schemes/blob/master/ghostty/Cobalt2"'), 'Missing terminal theme credit')
 const readme = readFileSync(process.argv[3], 'utf8')
 const {views,help,novel,error} = JSON.parse(readFileSync('oracle.json','utf8'))
 const fixture = JSON.parse(html.match(/id="fixture">([^<]+)</)[1])

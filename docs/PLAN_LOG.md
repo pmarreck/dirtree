@@ -48,3 +48,7 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 - [x] [Active work] Isolate state-writer temporary files by process ID so concurrent writers cannot collide. (done: 2026-10-14T14:45:00-04:00, commit: f167a62, id: 01a13bbb67e070008019c5966bd1a89f)
 - [x] [Active work] Report inherited settings and rules that affect the rendered tree and explain how to override them locally. (id: 01a24779b0ee739da95dd713299067fa, done: 2026-12-05T14:09:00-05:00, commit: ce0369d)
+
+## Retired 2026-12-24
+
+- [x] [Active work] Introduce one persistent open/close/show/hide/depth/color command per invocation, with short path-rule aliases, both depth value spellings, temporary view flags, and guidance for retired persistence options. (id: 01a24779b0ef76398a118a343ed2eef8, done: 2026-12-05T14:09:00-05:00, commit: ce0369d)

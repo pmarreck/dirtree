@@ -5,7 +5,6 @@ in `docs/plan_context/`.
 
 ## Active work
 
-- [x] Introduce one persistent open/close/show/hide/depth/color command per invocation, with short path-rule aliases, both depth value spellings, temporary view flags, and guidance for retired persistence options. (id: 01a24779b0ef76398a118a343ed2eef8, done: 2026-12-05T14:09:00-05:00, commit: ce0369d)
 - [ ] Reproduce and fully fix annotation-loss/state-rewrite regression; add a direct regression test. (context: docs/plan_context/state-annotation-loss.md, id: 01a249ce2a2e7714a449d527ca3e115e)
 - [x] Add macOS and Windows platform locale adapters with pure fallback-selection tests. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3470ceaa9dc78c06c9c823, done: 2026-12-07T23:44:41.024235624-05:00, commit: 211ce42)
 - [ ] Translate the annotate error family under the bilingual-error rule. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a39798a920341006e6e452f)
@@ -17,6 +16,7 @@ in `docs/plan_context/`.
 - [x] Support help and session notes in the taller README demo; show distinct depths and git and build folder controls. (impact: 5, exposure: 10, upfront: 3, carrying: 2, id: 01a294573dd577ada642827b06d52834, done: 2026-12-20T11:51:03.065012988-05:00)
 - [x] Run the real dirtree parser and renderer in the Elm README demo and verify editing, controls, fallback and responsive layouts. (impact: 5, exposure: 10, upfront: 7, carrying: 3, id: 01a295ccde9b796698d1f5bb374ce5e5, done: 2026-12-20T19:06:40.127482260-05:00)
 - [x] Store saved views as versioned PB JSON and migrate legacy .dirtree-state with a recoverable original. (impact: 10, exposure: 10, upfront: 6, carrying: 3, id: 01a295cd515f7ac2af818ef9d9789426, done: 2026-12-20T18:51:10.281185455-05:00)
+- [x] Keep Elm formatting in Pages checks and out of the Mac CLI shell; pin the corrected Ghostty renderer and verify output. (impact: 5, exposure: 10, upfront: 2, carrying: 1, id: 01a2ab5a81537c448a86de506b0606f6, done: 2026-12-24T23:00:36.457252297-05:00)
 
 ## Deferred review
 

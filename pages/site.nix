@@ -1,9 +1,9 @@
 { pkgs, dirtree, engine, elmApp, elmChecks, zigDeps }:
 let
-  shared = "https://raw.githubusercontent.com/pmarreck/xattr_stream/2a8de03c5ae2be483050ce973470c8e43b057d2c/web/shared/ghostty/v1";
+  shared = "https://raw.githubusercontent.com/pmarreck/xattr_stream/9bc6368c499c60d5c1f307ad6afacb800ba555a2/web/shared/ghostty/v1";
   renderer = pkgs.fetchurl {
     url = "${shared}/ghostty.mjs";
-    sha256 = "dc21bb217b644aa38d9f7a10e3fe2b5e93a6865dcf71aee947e246bc7012a6ff";
+    hash = "sha256-4sC0jIh7OLUTU6kNE2cW43DKs7nJf4/pnHjfZ3X5mZI=";
   };
   license = pkgs.fetchurl {
     url = "${shared}/LICENSE";
