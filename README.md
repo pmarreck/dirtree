@@ -205,12 +205,33 @@ aside first. Older binaries cannot see newer edits. Set `DIRTREE_STATE_FORMAT=le
 before saving in an unmigrated directory to keep writing the old format. This
 mode refuses to write over a migrated view.
 
-Version 1 stores typed settings, rule arrays, annotations and legacy passthrough
-lines. Use [pb-json](https://github.com/pmarreck/pb_json) to decode it for
-editing and `pb-json encode --literal-tags` to re-encode literal text.
-Keys are plain JSON. In values, for example, `⧷` means backslash and `ˮ`
-means double quote. Unknown JSON fields, invalid PB text or versions stop the
-save. Correct the file or restore your backup before trying again.
+**Version 2** maps relative paths directly to descriptions. An empty
+description suppresses an inherited note. For example:
+
+```json
+{
+  "version": 2,
+  "annotate": {
+    "README.md": "Start here",
+    "docs/ˮdraftˮ.md": "Review the ˮdraftˮ",
+    "src/main.zig": ""
+  }
+}
+```
+
+Dirtree uses PB text for **both** the path and description: `⧷` means
+backslash and `ˮ` means double quote. A literal replacement glyph is prefixed
+with U+F000. [pb-json](https://github.com/pmarreck/pb_json) converts string
+values only. It leaves the encoded path keys under `annotate` alone, so use
+`dirtree note PATH DESCRIPTION` to edit them. All other keys are plain JSON.
+
+Version 1 annotation arrays still load. On the first save or
+`dirtree rewrite-settings`, dirtree preserves the original as
+`.dirtree-state.pb.json.v1.bak`. If that backup contains different data,
+move it aside first. To use the current notes with a version 1 reader, run
+`DIRTREE_STATE_FORMAT=v1 dirtree rewrite-settings`. Keep that variable set
+for subsequent saves in the old format. Duplicate paths, unknown fields,
+invalid PB text and unsupported versions stop the save.
 
 The repo includes `dirtree-state.suggested-default-home-dir`, a sample config you can copy to `$HOME/.dirtree-state` if you want global defaults that apply to every subdirectory beneath your home directory. Feel free to tweak it to match your own "baseline" structure before adopting it.
 

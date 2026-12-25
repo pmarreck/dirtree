@@ -1,4 +1,4 @@
-//! Per-directory PB JSON v1. Keep legacy input read-only unless explicitly
+//! Per-directory PB JSON. Keep legacy input read-only unless explicitly
 //! running in compatibility mode. No fallback from a broken current file.
 const std = @import("std");
 const state = @import("state.zig");
@@ -6,6 +6,20 @@ const runtime = @import("runtime.zig");
 const Allocator = std.mem.Allocator;
 pub const current = ".dirtree-state.pb.json";
 pub const legacy = ".dirtree-state";
+pub const backup = current ++ ".v1.bak";
+pub const hidden_files = .{
+    .{ legacy, "^\\.dirtree-state$" },
+    .{ current, "^\\.dirtree-state\\.pb\\.json$" },
+    .{ backup, "^\\.dirtree-state\\.pb\\.json\\.v1\\.bak$" },
+};
+
+pub fn isStateFile(name: []const u8) bool {
+    inline for (hidden_files) |entry| {
+        if (std.mem.eql(u8, name, entry[0])) return true;
+    }
+    return false;
+}
+
 const limit = 16 * 1024 * 1024;
 
 // Text-only settings profile: pb_json 1feee596679d392868621440c913d2e101ef5910
@@ -59,6 +73,38 @@ fn text(a: Allocator, input: []const u8, comptime encoding: bool) ![]const u8 {
     return out.items;
 }
 
+// Only this dictionary uses PB path identifiers as keys. Generic PB JSON
+// tools leave keys alone; dirtree applies text() to these paths exactly once.
+const Notes = struct {
+    version: u8 = 1,
+    entries: []const state.AnnotateEntry = &.{},
+
+    // @big_o {"function":"settings.Notes.jsonParse","id":"parse_notes","n":"annotation bytes","work":"JSON parsing and key probes","model":"O(n)","basis":"expected"}
+    pub fn jsonParse(a: Allocator, source: anytype, options: std.json.ParseOptions) !Notes {
+        if (try source.peekNextTokenType() == .array_begin) {
+            return .{ .entries = try std.json.innerParse([]const state.AnnotateEntry, a, source, options) };
+        }
+        const notes = try std.json.innerParse(std.json.ArrayHashMap(std.json.Value), a, source, options);
+        const entries = try a.alloc(state.AnnotateEntry, notes.map.count());
+        for (entries, notes.map.keys(), notes.map.values()) |*entry, path, value| {
+            if (value != .string) return error.UnexpectedToken;
+            entry.* = .{ .path = path, .description = value.string };
+        }
+        return .{ .version = 2, .entries = entries };
+    }
+
+    // @big_o {"function":"settings.Notes.jsonStringify","id":"write_notes","n":"encoded bytes","work":"bytes emitted","model":"O(n)"}
+    pub fn jsonStringify(self: Notes, writer: anytype) !void {
+        if (self.version == 1) return writer.write(self.entries);
+        try writer.beginObject();
+        for (self.entries) |entry| {
+            try writer.objectField(entry.path);
+            try writer.write(entry.description);
+        }
+        try writer.endObject();
+    }
+};
+
 const Document = struct {
     version: u8,
     default: ?state.DefaultState = null,
@@ -73,7 +119,7 @@ const Document = struct {
     close: []const state.StateEntry = &.{},
     show: []const state.StateEntry = &.{},
     hide: []const state.StateEntry = &.{},
-    annotate: []const state.AnnotateEntry = &.{},
+    annotate: Notes = .{},
     passthrough: []const []const u8 = &.{},
 };
 const rules = .{ "open", "close", "show", "hide" };
@@ -84,7 +130,8 @@ pub fn decode(a: Allocator, bytes: []const u8) !state.StateFile {
     defer arena.deinit();
     const tmp = arena.allocator();
     const doc = try std.json.parseFromSliceLeaky(Document, tmp, bytes, .{ .duplicate_field_behavior = .@"error" });
-    if (doc.version != 1) return error.UnsupportedSettingsVersion;
+    if (doc.version != 1 and doc.version != 2) return error.UnsupportedSettingsVersion;
+    if (doc.annotate.version != doc.version) return error.InvalidAnnotationFormat;
     var sf = state.StateFile{
         .allocator = a,
         .default_state = doc.default,
@@ -98,6 +145,7 @@ pub fn decode(a: Allocator, bytes: []const u8) !state.StateFile {
         .note_column = doc.note_column,
     };
     errdefer sf.deinit();
+    if (doc.version == 1) sf.v1_source = try sf.dupeStr(bytes);
     inline for (rules) |key| {
         for (@field(doc, key)) |entry| {
             var e = entry;
@@ -106,8 +154,10 @@ pub fn decode(a: Allocator, bytes: []const u8) !state.StateFile {
             try @field(sf, key ++ "_entries").append(a, e);
         }
     }
-    for (doc.annotate) |note| {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (doc.annotate.entries) |note| {
         const path = try text(tmp, note.path, false);
+        if (doc.version == 1 and (try seen.getOrPut(tmp, path)).found_existing) return error.DuplicateAnnotation;
         const description = try text(tmp, note.description, false);
         if (std.mem.indexOfAny(u8, description, "\r\n") != null) return error.MultilineAnnotation;
         try sf.annotate_entries.append(a, .{ .path = try sf.dupeStr(path), .description = try sf.dupeStr(description) });
@@ -118,8 +168,13 @@ pub fn decode(a: Allocator, bytes: []const u8) !state.StateFile {
 
 // @big_o {"function":"settings.encode","id":"pb_save","n":"entries","m":"maximum entry bytes","work":"sorting and encoding","model":"O(n*m*log(n+1))"}
 pub fn encode(tmp: Allocator, sf: *const state.StateFile) ![]const u8 {
+    return encodeVersion(tmp, sf, 2);
+}
+
+// @big_o {"function":"settings.encodeVersion","id":"pb_version","n":"entries","m":"maximum entry bytes","work":"sort and encode","model":"O(n*m*log(n+1))"}
+fn encodeVersion(tmp: Allocator, sf: *const state.StateFile, version: u8) ![]const u8 {
     var doc = Document{
-        .version = 1,
+        .version = version,
         .default = sf.default_state,
         .depth = sf.depth,
         .sort = sf.sort_mode,
@@ -140,11 +195,16 @@ pub fn encode(tmp: Allocator, sf: *const state.StateFile) ![]const u8 {
     }
     const notes = try tmp.dupe(state.AnnotateEntry, sf.annotate_entries.items);
     std.mem.sort(state.AnnotateEntry, notes, {}, state.annotateLessThan);
+    var previous: ?[]const u8 = null;
     for (notes) |*note| {
+        if (previous) |path| {
+            if (std.mem.eql(u8, path, note.path)) return error.DuplicateAnnotation;
+        }
+        previous = note.path;
         note.path = try text(tmp, note.path, true);
         note.description = try text(tmp, note.description, true);
     }
-    doc.annotate = notes;
+    doc.annotate = .{ .version = version, .entries = notes };
     const lines = try tmp.alloc([]const u8, sf.passthrough_lines.items.len);
     for (lines, sf.passthrough_lines.items) |*dest, line| dest.* = try text(tmp, line, true);
     doc.passthrough = lines;
@@ -184,6 +244,26 @@ pub fn local(a: Allocator, dir: []const u8) !state.StateFile {
     return load(a, path);
 }
 
+// @big_o {"function":"settings.preserveV1","id":"backup_notes","n":"source bytes","work":"backup bytes","model":"O(n)"}
+fn preserveV1(a: Allocator, dir: []const u8, source: []const u8) !void {
+    const io = runtime.io();
+    const cwd = std.Io.Dir.cwd();
+    const path = try std.fs.path.join(a, &.{ dir, backup });
+    const file = cwd.createFile(io, path, .{ .exclusive = true }) catch |err| switch (err) {
+        error.PathAlreadyExists => {
+            const stat = try cwd.statFile(io, path, .{ .follow_symlinks = false });
+            if (stat.kind != .file) return error.SettingsBackupConflict;
+            const retained = try cwd.readFileAlloc(io, path, a, .limited(limit));
+            if (!std.mem.eql(u8, source, retained)) return error.SettingsBackupConflict;
+            return;
+        },
+        else => return err,
+    };
+    errdefer cwd.deleteFile(io, path) catch {};
+    defer file.close(io);
+    try file.writeStreamingAll(io, source);
+}
+
 // @big_o {"function":"settings.save","id":"settings_write","n":"entries","m":"maximum entry bytes","work":"sorting and output","model":"O(n*m*log(n+1))"}
 pub fn save(sf: *const state.StateFile, dir: []const u8, pid: u32) !void {
     var arena = std.heap.ArenaAllocator.init(sf.allocator);
@@ -203,12 +283,16 @@ pub fn save(sf: *const state.StateFile, dir: []const u8, pid: u32) !void {
     if (old) {
         try state.writeStateFile(sf, &output.writer);
     } else {
-        const encoded = try encode(a, sf);
+        const v1 = std.mem.eql(u8, runtime.getEnv("DIRTREE_STATE_FORMAT") orelse "", "v1");
+        const encoded = try encodeVersion(a, sf, if (v1) 1 else 2);
         if (encoded.len + 1 >= limit) return error.SettingsTooLarge;
         var verified = try decode(a, encoded);
         verified.deinit();
         try output.writer.writeAll(encoded);
         try output.writer.writeByte('\n');
+        if (!v1) {
+            if (sf.v1_source) |source| try preserveV1(a, dir, source);
+        }
     }
     const file = try cwd.createFile(io, tmp, .{ .exclusive = true });
     errdefer cwd.deleteFile(io, tmp) catch {};

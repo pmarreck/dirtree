@@ -992,23 +992,22 @@ fn rebuildEffectiveState(
 	}
 
 	// Auto-hide .dirtree-state unless explicitly shown
-	inline for (.{ settings.legacy, settings.current }) |state_file_name| {
+	inline for (settings.hidden_files) |entry_info| {
+		const state_file_name, const pattern = entry_info;
 		var show_state_visible = false;
 		if (effective.show_literals.contains(state_file_name)) {
 			show_state_visible = true;
 		} else {
 			var iter = show_regex_map.iterator();
 			while (iter.next()) |entry| {
-				const pattern = entry.key_ptr.*;
 				const info = entry.value_ptr.*;
-				if (try regexMatchesString(allocator, pattern, info.negated, state_file_name)) {
+				if (try regexMatchesString(allocator, entry.key_ptr.*, info.negated, state_file_name)) {
 					show_state_visible = true;
 					break;
 				}
 			}
 		}
 		if (!show_state_visible) {
-			const pattern = if (state_file_name.len == settings.legacy.len) "^\\.dirtree-state$" else "^\\.dirtree-state\\.pb\\.json$";
 			try hide_regex_map.put(allocator, pattern, .{ .negated = false, .original_pattern = pattern, .kind = .regex });
 		}
 	}

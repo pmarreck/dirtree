@@ -3,10 +3,9 @@
 ## What it is
 
 `dirtree` is a native **Zig 0.16** CLI that renders **stateful** directory trees
-for both humans and LLM pair-programmers. Unlike `tree`/`eza`, it persists a
-per-directory view — which subtrees are collapsed, which paths are hidden, how
-deep to descend, per-path annotations — in a small `.dirtree-state` file, so the
-same curated snapshot reproduces locally and for collaborators.
+for both humans and LLM pair-programmers. Each `.dirtree-state.pb.json` records
+which subtrees to collapse, which paths to hide, how deep to descend and
+what each path means. Share that file to reproduce the same view.
 
 ## Goals
 
@@ -15,7 +14,7 @@ same curated snapshot reproduces locally and for collaborators.
   consistently for humans and AI tooling.
 - **Two faces, one tree.** A decorated mode (Nerd Font icons, ANSI color, OSC8
   hyperlinks) and a glyph-free `--simple` mode that is LLM- and pipe-friendly.
-- **Stateful, not stateless.** State lives in `.dirtree-state`, is inheritable
+- **Stateful, not stateless.** State lives in `.dirtree-state.pb.json`, is inheritable
   down the directory chain, and is edited through the CLI (`open`/`close`/
   `show`/`hide`/`note`/`depth`/…), never hand-tweaked as a chore.
 - **Cross-platform.** One binary per the 5 supported OS/arch combos (macOS
@@ -33,7 +32,8 @@ of state + scanned entries).
 | File | Purpose |
 |------|---------|
 | `src/main.zig` | Entry point, CLI arg parsing, orchestration |
-| `src/state.zig` | `.dirtree-state` parse/serialize + the inheritance chain; `parseBool` |
+| `src/settings.zig` | Versioned PB JSON, migration and atomic saves |
+| `src/state.zig` | Legacy `.dirtree-state` parsing and serialization, shared state types |
 | `src/path_eval.zig` | open/close/show/hide evaluation and precedence rules |
 | `src/dir_scan.zig` | Directory listing, `stat`, sorting |
 | `src/tree_render.zig` | Tree connectors, markers, recursive rendering, render defaults |
@@ -48,8 +48,9 @@ of state + scanned entries).
 
 ## Terminology
 
-- **State file** — `.dirtree-state`, INI-ish (`ver=`, `depth=`, `close=[ … ]`,
-  `hide=[ … ]`, `annotate=[ … ]`, etc.). Sorted on write; unknown keys preserved
+- **State file**: `.dirtree-state.pb.json`. Version 2 stores annotations as a
+  sorted map of PB-encoded paths to PB-encoded descriptions. Version 1 arrays
+  and legacy `.dirtree-state` remain readable. Unknown legacy lines survive
   as **passthrough**.
 - **open / close** — whether a directory's children are rendered (closed dirs show
   a `*` marker). **show / hide** — whether a path appears at all.

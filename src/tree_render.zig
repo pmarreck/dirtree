@@ -3,6 +3,7 @@ const ansi = @import("ansi.zig");
 const icons = @import("icons.zig");
 const dir_scan = @import("dir_scan.zig");
 const path_eval = @import("path_eval.zig");
+const settings = @import("settings.zig");
 const provenance = @import("view_provenance.zig");
 const i18n = @import("i18n/mod.zig");
 const runtime = @import("runtime.zig");
@@ -734,7 +735,7 @@ fn collectVisible(
 
 		if (eval_result.is_hidden) {
 			// Don't count .dirtree-state in hidden totals (silently excluded)
-			if (!std.mem.eql(u8, entry.name, ".dirtree-state") and !std.mem.eql(u8, entry.name, ".dirtree-state.pb.json")) {
+			if (!settings.isStateFile(entry.name)) {
 				if (entry.kind == .directory) {
 					stats.hidden_dirs += 1;
 				} else {

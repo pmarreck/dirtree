@@ -52,3 +52,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-12-24
 
 - [x] [Active work] Introduce one persistent open/close/show/hide/depth/color command per invocation, with short path-rule aliases, both depth value spellings, temporary view flags, and guidance for retired persistence options. (id: 01a24779b0ef76398a118a343ed2eef8, done: 2026-12-05T14:09:00-05:00, commit: ce0369d)
+- [x] [Deferred review] Record how dirtree glob changes must be coordinated with fsearch. Dirtree owns the shared grammar; changes need deterministic tests in both projects. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a4d73df8b586c18ab5415a3, commit: f70fe9c, done: 2026-12-06T00:23:48.630633174-05:00)

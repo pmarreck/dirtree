@@ -1,10 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "hyperlink": false,
   "open": [],
   "close": [],
   "show": [],
   "hide": [],
-  "annotate": [],
+  "annotate": {},
   "passthrough": []
 }

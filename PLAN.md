@@ -17,10 +17,10 @@ in `docs/plan_context/`.
 - [x] Run the real dirtree parser and renderer in the Elm README demo and verify editing, controls, fallback and responsive layouts. (impact: 5, exposure: 10, upfront: 7, carrying: 3, id: 01a295ccde9b796698d1f5bb374ce5e5, done: 2026-12-20T19:06:40.127482260-05:00)
 - [x] Store saved views as versioned PB JSON and migrate legacy .dirtree-state with a recoverable original. (impact: 10, exposure: 10, upfront: 6, carrying: 3, id: 01a295cd515f7ac2af818ef9d9789426, done: 2026-12-20T18:51:10.281185455-05:00)
 - [x] Keep Elm formatting in Pages checks and out of the Mac CLI shell; pin the corrected Ghostty renderer and verify output. (impact: 5, exposure: 10, upfront: 2, carrying: 1, id: 01a2ab5a81537c448a86de506b0606f6, done: 2026-12-24T23:00:36.457252297-05:00)
+- [x] Store annotations in a sorted PB path-to-description map; preserve version 1 and legacy input and reversible upgrades. (impact: 5, exposure: 10, upfront: 3, carrying: 2, id: 01a2ab5e25427061b5c4615ac41a15e2, done: 2026-12-24T23:15:33.086213940-05:00)
 
 ## Deferred review
 
 - [ ] Obtain native review for `yo`, `ig`, `ps`, and `km` locale prose. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a3f7eeab8dc9520a8d9746c)
 - [ ] Repair the pre-existing Khmer catalog corruption. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a457ef4a290160387eefe5e)
-- [x] Record how dirtree glob changes must be coordinated with fsearch. Dirtree owns the shared grammar; changes need deterministic tests in both projects. (context: docs/plan_context/i18n-followups.md, id: 01a249ce2a4d73df8b586c18ab5415a3, commit: f70fe9c, done: 2026-12-06T00:23:48.630633174-05:00)
 - Establish historical traversal budgets once a shared profiling history location and approved baseline are available. Linux branch reads were 32/64/128/256 for 8/16/32/64 one-file branches at 349bdc2 (alphabetical simple output, getdents64 inside branches only). (impact: 5, exposure: 5, upfront: 5, carrying: 2, id: 01a293cf9a5170389292dfd88fb9fd0e)

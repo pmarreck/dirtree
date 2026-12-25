@@ -67,6 +67,8 @@ pub const StateFile = struct {
 
 	version: []const u8 = STATE_VERSION_LABEL,
 	needs_migration: bool = false,
+	// Retain the original v1 bytes for a recoverable migration on save.
+	v1_source: ?[]const u8 = null,
 
 	// Defaults
 	default_state: ?DefaultState = null,

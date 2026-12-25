@@ -103,6 +103,7 @@ assert.equal(run(['--show','.git','--open','.git'],hidden).ansi,views['--open .g
 for (const verb of ['open','close','show','hide'])
   assert.equal(run([verb,'.git','build']).kind,'saved')
 const noted = run(['note','README.md','The README']).saved
+assert.equal(JSON.parse(noted).annotate['README.md'],'The README')
 const both = run(['annotate','tests/orbit.zig','Test suite'],noted).saved
 assert.equal(run(['annotate','README.md',''],noted).stdout,initial)
 for (const [key,view] of Object.entries(views)) {
@@ -119,7 +120,7 @@ for (const [key,view] of Object.entries(views)) {
 for (const n of [8,16,32,64]) {
   const files = Array.from({length:n},(_,i) => 'file'+String(i).padStart(2,'0'))
   const saved = JSON.stringify({...JSON.parse(fixture.saved),
-    annotate:files.map(path=>({path,description:path}))})
+    annotate:Object.fromEntries(files.map(path=>[path,path]))})
   const {stdout,probes} = invoke(wasm,files,saved,['--no-color'])
   assert.equal(probes,n)
   assert.deepEqual(stdout.split('\n').slice(1).map(line => line.split('# ')[1]), files)

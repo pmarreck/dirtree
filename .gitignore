@@ -1,4 +1,5 @@
 .DS_Store
+.dirtree-state.pb.json.v1.bak
 .codescan
 zig-out/
 /bin/*/*
